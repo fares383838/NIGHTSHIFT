@@ -16,22 +16,23 @@ func _initialize() -> void:
 	progress.observe(500.0, 2000.0, 8, 3, 4)
 	_expect(progress.settle() == 0, "Ignore samples received before a run begins.")
 	progress.begin_run()
+	progress.observe_route(0, 109.9)
 	progress.observe(109.9, 1299.0, 4, 2, 3)
 	progress.observe(80.0, 700.0, 2, 1, 1)
-	_expect(progress.preview_reward() == 17, "Rewards use accumulated distance and score peaks.")
-	_expect(progress.settle() == 17 and progress.settle() == 0, "Credit each run exactly once.")
+	_expect(progress.preview_reward() == 7, "Rewards use accumulated distance and score peaks.")
+	_expect(progress.settle() == 7 and progress.settle() == 0, "Credit each run exactly once.")
 	var summary := progress.summary()
-	_expect(summary["credits"] == 17 and summary["runs"] == 1, "Persist one result.")
+	_expect(summary["credits"] == 7 and summary["runs"] == 1, "Persist one result.")
 	_expect(is_equal_approx(float(summary["best_distance_m"]), 109.9), "Keep the actual distance.")
 	_expect(summary["best_overtakes"] == 4 and summary["best_slaloms"] == 2 and summary["highest_wanted"] == 3,
 		"Store peaks, including a pursuit level that later cooled down.")
 	summary["credits"] = 999999
-	_expect(progress.summary()["credits"] == 17, "Summary callers cannot mutate stored progress.")
+	_expect(progress.summary()["credits"] == 7, "Summary callers cannot mutate stored progress.")
 	progress.begin_run()
 	_expect(progress.settle() == 0 and progress.summary()["runs"] == 1, "Restarting before moving gives no reward.")
 	progress.begin_run()
 	progress.observe(1000.0, 20000.0, 12, 5, 4)
-	_expect(progress.settle() == 335, "A second run adds its result and the two one-time style rewards.")
+	_expect(progress.settle() == 85, "A second run adds its result and the two one-time style rewards.")
 	var path := "user://driver-progress-qa.cfg"
 	_expect(record.save(path) == OK, "Write the shared ConfigFile.")
 	var reloaded := ConfigFile.new()
@@ -52,6 +53,33 @@ func _initialize() -> void:
 	_expect(repaired.summary()["credits"] == 0 and repaired.summary()["highest_wanted"] == 4,
 		"Clamp malformed saved fields.")
 	_expect(repaired.summary()["best_distance_m"] == 0.0, "Discard invalid saved distance.")
+	var old := ConfigFile.new()
+	old.set_value(Progress.SECTION, "xp", 3375)
+	old.set_value(Progress.SECTION, "credits", 321)
+	var migrated := Progress.new(old)
+	_expect(migrated.pilot_level() == 14 and migrated.summary().xp - Progress.level_start(14) == 1800, "Keep legacy level and half-full bar.")
+	_expect(migrated.owns_car("GT3RS") and migrated.summary().credits == 321 and Progress.new(old).summary() == migrated.summary(), "Idempotent legacy migration.")
+	for lv in [1, 2, 24, 25, 26, 500]:
+		_expect(Progress.level_at(Progress.level_start(lv)) == lv and Progress.level_at(Progress.level_start(lv + 1) - 1) == lv, "Exact level bounds.")
+	_expect(Progress.xp_for_next_level(1) == 1000 and Progress.xp_for_next_level(24) == 5600 and Progress.xp_for_next_level(500) == 5800, "Cap from level 25.")
+	var fresh := ConfigFile.new()
+	var driver := Progress.new(fresh)
+	driver.begin_run("R32")
+	driver.observe_route(0, 30000)
+	driver.observe(30000, 0, 0, 0, 0)
+	driver.sample(10, 30, 5, 4)
+	driver.sample(30, 70, 5, 4)
+	driver.mark_chrono(true, true)
+	var payout := driver.settle()
+	var receipt := driver.last_receipt
+	var summed := Vector2i.ZERO
+	for row in receipt.rows:
+		summed += Vector2i(row.cash, row.xp)
+	_expect(summed == Vector2i(payout, driver.last_xp) and receipt.average == 216 and receipt.peak == 252, "Itemized receipt and weighted speed.")
+	_expect(driver.pilot_level() > 2 and not driver.owns_car("GT3RS"), "Multi-level award, new garage.")
+	var ok := func(_file: ConfigFile) -> Error: return OK
+	_expect(driver.buy_car("C63", ok) == ERR_UNAVAILABLE, "Require preceding car.")
+	_expect(driver.buy_car("RS3", ok) == OK and driver.buy_car("RS3", ok) == ERR_UNAVAILABLE and Progress.new(fresh).owns_car("RS3"), "Purchase once, retain on reload.")
 	_check_xp()
 	print("DRIVER_PROGRESS_QA_OK" if _failures == 0 else "DRIVER_PROGRESS_QA_FAILED")
 	quit(0 if _failures == 0 else 1)
@@ -71,10 +99,10 @@ func _check_xp() -> void:
 	progress.observe(6500.0, 0.0, 0, 0, 0)
 	_expect(progress.settle(func(_record: ConfigFile) -> Error: return ERR_CANT_CREATE) == 0,
 		"Failed writer emits no reward.")
-	_expect(progress.is_active() and progress.summary().xp == 0 and not record.has_section(Progress.SECTION),
+	_expect(progress.is_active() and progress.summary().xp == 0 and record.get_value(Progress.SECTION, "xp", -1) == 0,
 		"Failed writer leaves the session and previously committed data intact.")
 	progress.begin_run("BNR34")
-	_expect(progress.settle() == 360 and progress.last_xp == 250 and progress.pilot_level() == 2,
+	_expect(progress.settle() == 132 and progress.last_xp == 280 and progress.pilot_level() == 1,
 		"Retry consumes the original run exactly once and repeated road earns no XP.")
 	_expect(progress.mastery_points("GOLF_R") == 150 and progress.mastery_points("BNR34") == 0,
 		"Vehicle mastery excludes the mission bonus and uses the original car.")
@@ -83,7 +111,7 @@ func _check_xp() -> void:
 	restored.begin_run("BNR34")
 	restored.observe_route(0.0, 1500.0)
 	restored.observe(1500.0, 0.0, 0, 0, 0)
-	_expect(restored.settle() == 75 and restored.last_xp == 150 and restored.last_missions.is_empty(),
+	_expect(restored.settle() == 97 and restored.last_xp == 180 and restored.last_missions.is_empty(),
 		"A completed mission remains paid after reload.")
 
 

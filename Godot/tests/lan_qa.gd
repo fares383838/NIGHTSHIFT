@@ -80,6 +80,23 @@ func _run() -> void:
 	assert(await _wait_for(next_received))
 	assert(await _wait_for(func() -> bool: return remote.position.z > track.origin.z + 1.9))
 
+	var outcomes: Array[bool] = []
+	host.race_decided.connect(func(won: bool) -> void: outcomes.append(won))
+	guest.race_decided.connect(func(won: bool) -> void: outcomes.append(won))
+	host.finish_point = guest_track.origin + Vector3(300,0,0)
+	guest.cross_line()
+	await create_timer(0.15).timeout
+	assert(outcomes.is_empty())
+	host.finish_point = guest_track.origin
+	assert(await _wait_for(func() -> bool: return outcomes.size() == 2))
+	assert(outcomes == [false, true])
+	guest.cross_line()
+	host.request_rematch()
+	guest.request_rematch()
+	assert(await _wait_for(func() -> bool: return not host.result_sent and not guest.result_sent))
+	host.cross_line()
+	assert(await _wait_for(func() -> bool: return outcomes.size() == 4))
+	assert(outcomes == [false, true, true, false])
 	guest.close()
 	assert(await _wait_for(func() -> bool: return not host.is_ready()))
 	assert(host.is_active() and host.is_driving() and host_end.is_empty() and guest_end.is_empty())

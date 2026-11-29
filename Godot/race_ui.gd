@@ -68,6 +68,7 @@ var graphics_menu = preload("res://graphics_menu.gd").new()
 var lan_panel := preload("res://lan_ui.gd").new()
 var graphics_pause: Button
 var garage_shop = preload("res://garage_shop.gd").new()
+var post_race := preload("res://post_race.gd").new()
 var photo = preload("res://photo_mode.gd").new()
 var photo_button: Button
 var music_button: Button
@@ -99,6 +100,8 @@ func build(source) -> void:
 	_build_touch()
 	_build_intro()
 	_build_modal()
+	game.layout.add_child(post_race)
+	post_race.build(self)
 	graphics_menu.build(self)
 	garage_shop.build(self)
 	game.layout.add_child(photo)
@@ -354,6 +357,9 @@ func _build_modal() -> void:
 	for tool in [graphics_pause, photo_button, music_button]:
 		tool.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lan_panel.garage_button = _button("RETOUR AU GARAGE", func() -> void:
+		if game.state == "paused" and game._paused_from == "running" and not game._lan_driving and game.run_distance_m >= 1:
+			game._end_run("SESSION TERMINÉE")
+			return
 		game._show_menu()
 		if game.state == "menu":
 			_show_page(1)

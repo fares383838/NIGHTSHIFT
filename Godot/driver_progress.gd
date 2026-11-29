@@ -2,11 +2,13 @@ extends RefCounted
 ## Persistent solo results. Main supplies the writer when a run ends.
 
 const SECTION := "driver_progress"
-const METRES_PER_CREDIT := 20.0
-const POINTS_PER_CREDIT := 100.0
-const COUNT_KEYS := ["credits", "best_score", "best_overtakes", "best_slaloms", "highest_wanted", "runs", "xp"]
+const SCHEMA := 2
+const CAR_PRICES := {"R32": 0, "RS3": 1800, "C63": 3250, "M5F90": 5000, "GT3RS": 8000}
+const PREVIOUS_CAR := {"RS3": "R32", "C63": "RS3", "M5F90": "C63", "GT3RS": "M5F90"}
+const LEVEL_BONUS := 125
+const COUNT_KEYS := ["credits", "best_score", "best_overtakes", "best_slaloms", "highest_wanted", "runs", "xp", "total_near_misses", "best_combo", "chrono_wins", "lan_wins"]
 const METRES_PER_XP := 10.0
-const XP_PER_LEVEL := 250
+const LEGACY_LEVEL_COST := 250
 const POINTS_PER_MASTERY_LEVEL := 150
 const MISSIONS := [
 	{"id": "distance_1500", "label": "1,50 km en une session", "metric": "distance", "target": 1500, "xp": 100, "credits": 35},
@@ -40,6 +42,16 @@ var _new_distance := 0.0
 var _finished := false
 var _bonus_xp := 0
 var _bonus_credits := 0
+var last_receipt := {}
+var _seconds := 0.0
+var _kmh_seconds := 0.0
+var _peak := 0.0
+var _near := 0
+var _combo := 0
+var _ended := false
+var _chrono := false
+var _record_beaten := false
+var _lan_place := 0
 var last_xp := 0
 var last_missions := PackedStringArray()
 var last_error: Error = OK
@@ -67,11 +79,81 @@ func _init(record: ConfigFile) -> void:
 			_statistics["best_score"] = maxi(int(_statistics["best_score"]),
 				floori(_nonnegative_number(record.get_value("scores", key, 0))))
 
+	for key in ["total_distance_m", "best_speed_kmh"]:
+		_statistics[key] = _nonnegative_number(record.get_value(SECTION, key, 0.0))
+	var xp := int(_statistics.xp)
+	var legacy := not record.has_section_key(SECTION, "economy_version")
+	if legacy:
+		var level := 1 + floori(float(xp) / LEGACY_LEVEL_COST)
+		xp = level_start(level) + floori(float(xp % LEGACY_LEVEL_COST) * xp_for_next_level(level) / LEGACY_LEVEL_COST)
+	_statistics.xp = xp
+	_statistics.level = level_at(xp)
+	_statistics.economy_version = SCHEMA
+	# All cars were freely selectable before the showroom economy shipped.
+	if legacy and not record.get_sections().is_empty():
+		for code in CAR_PRICES:
+			record.set_value("collection", code, true)
+	# Include migration in the next atomic save, even when it is a preferences write.
+	record.set_value(SECTION, "economy_version", SCHEMA)
+	record.set_value(SECTION, "level", _statistics.level)
+	record.set_value(SECTION, "xp", xp)
+
+static func xp_for_next_level(level: int) -> int:
+	return 1000 + 200 * clampi(level - 1, 0, 24)
+
+static func level_start(level: int) -> int:
+	var n := clampi(level - 1, 0, 24)
+	return n * (900 + 100 * n) + maxi(level - 25, 0) * 5800
+
+static func level_at(total_xp: int) -> int:
+	if total_xp >= level_start(25):
+		return 25 + floori(float(total_xp - level_start(25)) / 5800.0)
+	var level := 1
+	while total_xp >= level_start(level + 1):
+		level += 1
+	return level
+
+func owns_car(code: String) -> bool:
+	return int(CAR_PRICES.get(code, 0)) == 0 or _record.get_value("collection", code, false) == true
+
+func buy_car(code: String, writer: Callable) -> Error:
+	if not PREVIOUS_CAR.has(code) or owns_car(code) or not owns_car(PREVIOUS_CAR[code]):
+		return ERR_UNAVAILABLE
+	return purchase("collection", code, true, CAR_PRICES[code], writer)
+
+func sample(dt: float, speed_ms: float, close_calls: int, combo: int) -> void:
+	if not _active or dt <= 0 or not is_finite(speed_ms):
+		return
+	var kmh := absf(speed_ms) * 3.6
+	_seconds += dt
+	_kmh_seconds += dt * kmh
+	_peak = maxf(_peak, kmh)
+	_near = maxi(_near, close_calls)
+	_combo = maxi(_combo, combo)
+
+func mark_chrono(wangan: bool, new_record: bool) -> void:
+	_chrono = true
+	_finished = wangan
+	_record_beaten = new_record
+
+func mark_lan(place: int) -> void:
+	_lan_place = clampi(place, 1, 2)
+
 
 func begin_run(car_code: String = "") -> void:
 	if _active:
 		return
 	_active = true
+	last_receipt = {}
+	_seconds = 0
+	_kmh_seconds = 0
+	_peak = 0
+	_near = 0
+	_combo = 0
+	_ended = false
+	_chrono = false
+	_record_beaten = false
+	_lan_place = 0
 	_distance = 0.0
 	_score = 0.0
 	_overtakes = 0
@@ -96,9 +178,8 @@ func observe_route(previous_station: float, station: float) -> void:
 	_frontier = maxf(_frontier, maxf(previous_station, station))
 
 
-func mark_finished() -> void:
-	if _active:
-		_finished = true
+func mark_ended() -> void:
+	_ended = true
 
 
 func observe(distance_m: float, score: float, overtakes: int, slaloms: int, wanted: int) -> void:
@@ -114,27 +195,29 @@ func observe(distance_m: float, score: float, overtakes: int, slaloms: int, want
 func settle(write_save: Callable = Callable()) -> int:
 	if not _active:
 		return 0
-	if _distance < 1.0 and _score < 1.0 and _overtakes == 0 and _slaloms == 0 and not _finished and _bonus_xp == 0 and _bonus_credits == 0:
+	if not _ended and _distance < 1 and _score < 1 and _overtakes == 0 and _slaloms == 0 and not _chrono and not _finished and _lan_place == 0 and _bonus_xp == 0 and _bonus_credits == 0:
 		_active = false
 		return 0
-	var reward := preview_reward()
 	var next := _statistics.duplicate(true)
+	var receipt := _receipt()
+	var earned_xp: int = receipt.xp
+	var reward: int = receipt.cash
+	var unlocked: PackedStringArray = receipt.missions
+	for mission_id in unlocked:
+		next.completed_missions.append(mission_id)
+	next.xp = receipt.end_xp
+	next.level = level_at(next.xp)
 	var driving_xp := floori(_new_distance / METRES_PER_XP)
-	var earned_xp := driving_xp + _bonus_xp
-	var unlocked := PackedStringArray()
-	var metrics := {"distance": _new_distance, "finish": int(_finished), "overtakes": _overtakes, "slaloms": _slaloms}
-	for mission in MISSIONS:
-		if mission.id in next.completed_missions or metrics[mission.metric] < mission.target:
-			continue
-		next.completed_missions.append(mission.id)
-		unlocked.append(mission.id)
-		earned_xp += int(mission.xp)
-		reward += int(mission.credits)
-	next.xp += earned_xp
 	if not _car_code.is_empty() and driving_xp > 0:
 		next.mastery[_car_code] = int(next.mastery.get(_car_code, 0)) + driving_xp
 	next.credits += reward
 	next.runs += 1
+	next.total_distance_m = roundf((float(next.total_distance_m) + _distance) * 1000.0) / 1000.0
+	next.total_near_misses += _near
+	next.best_speed_kmh = maxf(next.best_speed_kmh, roundf(_peak * 100.0) / 100.0)
+	next.best_combo = maxi(next.best_combo, _combo)
+	next.chrono_wins += int(_chrono)
+	next.lan_wins += int(_lan_place == 1)
 	next.best_distance_m = maxf(float(next.best_distance_m), _distance)
 	next.best_score = maxi(int(next.best_score), floori(_score))
 	next.best_overtakes = maxi(int(next.best_overtakes), _overtakes)
@@ -153,6 +236,7 @@ func settle(write_save: Callable = Callable()) -> int:
 	for key: String in next:
 		_record.set_value(SECTION, key, next[key])
 	_active = false
+	last_receipt = receipt
 	last_xp = earned_xp
 	last_missions = unlocked
 	return reward
@@ -188,8 +272,51 @@ func _snapshot() -> ConfigFile:
 	return candidate
 
 
+func _receipt() -> Dictionary:
+	var km := _new_distance / 1000.0
+	var avg := _kmh_seconds / _seconds if _seconds > 0 else 0.0
+	var rows: Array = []
+	_add_row(rows, "Distance inédite · %.2f km" % km, floori(km * 65), floori(km * 120))
+	var pace := clampf((avg - 100.0) / 150.0, 0, 1)
+	_add_row(rows, "Vitesse moyenne", floori(km * pace * 18), floori(km * pace * 36))
+	var peak_factor := clampf((_peak - 160.0) / 140.0, 0, 1) * minf(km, 1)
+	_add_row(rows, "Pointe de vitesse", floori(35 * peak_factor), floori(75 * peak_factor))
+	_add_row(rows, "Frôlements × %d" % _near, _near * 9, _near * 18)
+	var chain := clampi(_combo - 1, 0, 15)
+	_add_row(rows, "Meilleur combo × %d" % _combo, chain * 7, chain * 14)
+	if _chrono:
+		_add_row(rows, "Arrivée chrono", 85, 150)
+	if _record_beaten:
+		_add_row(rows, "Record personnel battu", 75, 125)
+	if _lan_place == 1 or (_lan_place == 2 and km >= 0.5):
+		_add_row(rows, "Victoire 1 contre 1" if _lan_place == 1 else "Podium · 2e", 175 if _lan_place == 1 else 75, 280 if _lan_place == 1 else 120)
+	if _bonus_credits or _bonus_xp:
+		_add_row(rows, "Duels rivaux", _bonus_credits, _bonus_xp)
+	var missions := PackedStringArray()
+	var metrics := {"distance": _new_distance, "finish": int(_finished), "overtakes": _overtakes, "slaloms": _slaloms}
+	for mission in MISSIONS:
+		if mission.id not in _statistics.completed_missions and metrics[mission.metric] >= mission.target:
+			missions.append(mission.id)
+			_add_row(rows, mission.label, mission.credits, mission.xp)
+	var cash := 0
+	var xp := 0
+	for row in rows:
+		cash += int(row.cash)
+		xp += int(row.xp)
+	var end_xp := int(_statistics.xp) + xp
+	var levels := level_at(end_xp) - pilot_level()
+	if levels > 0:
+		_add_row(rows, "Passage de niveau × %d" % levels, LEVEL_BONUS * levels, 0)
+		cash += LEVEL_BONUS * levels
+	return {"rows": rows, "cash": cash, "xp": xp, "start_xp": int(_statistics.xp), "end_xp": end_xp,
+		"distance": _distance, "average": avg, "peak": _peak, "near": _near, "combo": _combo,
+		"seconds": _seconds, "missions": missions, "record": _record_beaten, "place": _lan_place}
+
+static func _add_row(rows: Array, label: String, cash: int, xp: int) -> void:
+	rows.append({"label": label, "cash": cash, "xp": xp})
+
 func preview_reward() -> int:
-	return floori(_distance / METRES_PER_CREDIT) + floori(_score / POINTS_PER_CREDIT) + _bonus_credits
+	return _receipt().cash
 
 
 func summary() -> Dictionary:
@@ -197,12 +324,16 @@ func summary() -> Dictionary:
 
 
 func pilot_level() -> int:
-	return 1 + floori(float(_statistics.xp) / XP_PER_LEVEL)
+	return level_at(int(_statistics.xp))
 
 
 func mastery_points(car_code: String) -> int:
 	return int(_statistics.mastery.get(car_code, 0))
 
+
+func abandon_unranked() -> void:
+	if _lan_place == 0:
+		_active = false
 
 func is_active() -> bool:
 	return _active

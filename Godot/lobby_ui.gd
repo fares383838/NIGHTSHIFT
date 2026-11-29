@@ -124,7 +124,7 @@ func _build_header(stage: Control) -> void:
 	_xp_bar = ProgressBar.new()
 	_xp_bar.show_percentage = false
 	_xp_bar.custom_minimum_size.y = 5
-	_xp_bar.max_value = Progress.XP_PER_LEVEL
+	_xp_bar.max_value = Progress.xp_for_next_level(1)
 	_xp_bar.add_theme_stylebox_override("background", ui._style(Color("#485064"), Color.TRANSPARENT, 0, 3))
 	_xp_bar.add_theme_stylebox_override("fill", ui._style(CYAN, Color.TRANSPARENT, 0, 3))
 	balances.add_child(_xp_bar)
@@ -273,7 +273,7 @@ func _build_garage(stage: Control) -> void:
 	place(page, models, Rect2(48, 369, 410, 77))
 	for index in range(game.CAR_DATA.size()):
 		var info: Dictionary = game.CAR_DATA[index]
-		var model: Button = ui._button(str(info.get("short_label", info["code"])), game._select_car.bind(index), 16, 36)
+		var model: Button = ui._button(str(info.get("short_label", info["code"])), game._garage_select.bind(index), 16, 36)
 		model.custom_minimum_size.x = 76
 		model.name = "Select" + str(info["code"])
 		model.tooltip_text = str(info["title"])
@@ -392,12 +392,20 @@ func refresh() -> void:
 	if summary == _last_summary and not car_changed:
 		return
 	_last_summary = summary.duplicate()
+	for i in game.car_choices.size():
+		var model: Dictionary = game.CAR_DATA[i]
+		var owned: bool = game.progression.owns_car(model.code)
+		game.car_choices[i].modulate = Color.WHITE if owned else Color("#92a5b8")
+		game.car_choices[i].tooltip_text = model.title if owned else "%s · %d CR" % [model.title, Progress.CAR_PRICES[model.code]]
 	credits.text = _number(int(summary.get("credits", 0))) + " CR"
-	_pilot_xp.text = "NIV. %d  ·  %d / %d XP" % [game.progression.pilot_level(), int(summary.xp) % Progress.XP_PER_LEVEL, Progress.XP_PER_LEVEL]
+	var level: int = game.progression.pilot_level()
+	var earned: int = int(summary.xp) - Progress.level_start(level)
+	_xp_bar.max_value = Progress.xp_for_next_level(level)
+	_pilot_xp.text = "NIV. %d  ·  %d / %d XP" % [level, earned, int(_xp_bar.max_value)]
 	if _xp_tween != null and _xp_tween.is_valid():
 		_xp_tween.kill()
 	_xp_tween = ui.create_tween().set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	_xp_tween.tween_property(_xp_bar, "value", int(summary.xp) % Progress.XP_PER_LEVEL, 0.38)
+	_xp_tween.tween_property(_xp_bar, "value", earned, 0.38)
 	var points: int = game.progression.mastery_points(str(game.CAR_DATA[game.selected].code))
 	var mastery_level := 1 + floori(float(points) / Progress.POINTS_PER_MASTERY_LEVEL)
 	_mastery.text = "MAÎTRISE NIV. %d  ·  %d / %d PTS" % [mastery_level, points % Progress.POINTS_PER_MASTERY_LEVEL, Progress.POINTS_PER_MASTERY_LEVEL]
@@ -444,3 +452,31 @@ func _line(parent: Control, rect: Rect2) -> void:
 func place(parent: Control, child: Control, rect: Rect2) -> void:
 	parent.add_child(child)
 	ui._pin(child, Control.PRESET_TOP_LEFT, rect)
+
+func offer_car(index: int) -> void:
+	var model: Dictionary = game.CAR_DATA[index]
+	var previous: String = Progress.PREVIOUS_CAR[model.code]
+	var price: int = Progress.CAR_PRICES[model.code]
+	var balance: int = game.progression.summary().credits
+	var dialog := ConfirmationDialog.new()
+	dialog.title = model.title
+	dialog.dialog_text = "Prix : %d CR     Solde : %d CR" % [price, balance]
+	var available: bool = game.progression.owns_car(previous) and balance >= price
+	if not game.progression.owns_car(previous):
+		dialog.dialog_text += "\nDébloque d’abord %s." % previous
+	elif balance < price:
+		dialog.dialog_text += "\nIl manque %d CR." % (price - balance)
+	dialog.ok_button_text = "ACHETER"
+	dialog.cancel_button_text = "RETOUR"
+	dialog.get_ok_button().disabled = not available
+	ui.add_child(dialog)
+	dialog.confirmed.connect(func() -> void:
+		var error: Error = game.progression.buy_car(model.code, game._write_save)
+		if error == OK:
+			game._select_car(index)
+		else:
+			game._show_save_status("Achat impossible · " + error_string(error)))
+	dialog.visibility_changed.connect(func() -> void:
+		if not dialog.visible:
+			dialog.queue_free())
+	dialog.popup_centered()

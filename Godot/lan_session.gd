@@ -7,6 +7,7 @@ signal session_ready(is_host: bool)
 signal session_ended(reason: String)
 signal drive_started()
 signal remote_joined(car_index: int)
+signal race_decided(won: bool)
 signal remote_left
 signal remote_snapshot(pose: Transform3D, speed: float, steering: float)
 signal remote_lights_changed(light_bits: int, indicator: int)
@@ -19,7 +20,7 @@ const FOG := 1 << 3
 const PARKING := 1 << 4
 
 const _LIGHT_MASK := BRAKE | HIGH_BEAMS | REVERSE | FOG | PARKING
-const PROTOCOL := 3
+const PROTOCOL := 4
 const CAPACITY := 2
 const _SERVER_ID := 1
 const _SEND_INTERVAL := 0.05
@@ -34,6 +35,16 @@ var route_seed := 0
 var station := 8.0
 var spawn_station := 8.0
 var _expected_room := ""
+var finish_point := Vector3.ZERO
+var course_length := 0.0
+var _at_finish := false
+var _last_claim_ms := -1000
+var _round_started_ms := 0
+var _guest_position := Vector3.INF
+var ranked := false
+var result_sent := false
+var _rematch_local := false
+var _rematch_remote := false
 var _accepted := false
 var _retry_after := {}
 var _peer: ENetMultiplayerPeer
@@ -128,8 +139,9 @@ func start_drive() -> Error:
 	if not _hosting or _driving:
 		return ERR_UNAVAILABLE
 	var result := OK
+	ranked = _ready_to_drive and not endless
 	if _ready_to_drive:
-		result = rpc_id(_other_id, "_receive_start", 8.0)
+		result = rpc_id(_other_id, "_receive_start", 8.0, ranked)
 	if result == OK:
 		_begin_drive()
 	return result
@@ -156,6 +168,8 @@ func publish_lights(light_bits: int, indicator: int) -> void:
 
 
 func _process(_delta: float) -> void:
+	if _at_finish and ranked and not result_sent and not _hosting:
+		cross_line()
 	if _handshake_deadline > 0 and Time.get_ticks_msec() >= _handshake_deadline:
 		if _hosting:
 			_disconnect_guest(_other_id)
@@ -199,6 +213,7 @@ func _disconnect_guest(peer_id: int) -> void:
 func _drop_guest(peer_id: int) -> void:
 	if _other_id != peer_id:
 		return
+	ranked = false
 	var was_ready := _ready_to_drive
 	_other_id = 0
 	_ready_to_drive = false
@@ -223,6 +238,8 @@ func _is_partner() -> bool:
 
 
 func _clear_session() -> void:
+	ranked = false
+	result_sent = false
 	var had_remote := _ready_to_drive
 	var peer := _peer
 	_peer = null
@@ -261,6 +278,12 @@ func _fail(reason: String) -> void:
 
 
 func _begin_drive() -> void:
+	_at_finish = false
+	_round_started_ms = Time.get_ticks_msec()
+	_guest_position = Vector3.INF
+	result_sent = false
+	_rematch_local = false
+	_rematch_remote = false
 	_driving = true
 	_send_elapsed = _SEND_INTERVAL
 	status_changed.emit("Session de conduite en cours.")
@@ -299,7 +322,7 @@ func _receive_intro(protocol: int, car_index: int, code: String, expected: Strin
 	remote_joined.emit(car_index)
 	session_ready.emit(true)
 	if _driving:
-		_receive_start.rpc_id(_other_id, station)
+		_receive_start.rpc_id(_other_id, station, false)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -317,8 +340,9 @@ func _receive_accept(car_index: int, infinite: bool, seed: int, florida: bool) -
 
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_start(at: float) -> void:
+func _receive_start(at: float, contest: bool) -> void:
 	if _is_partner() and _ready_to_drive and not _driving and is_finite(at) and at >= 0.0:
+		ranked = contest and not endless
 		spawn_station = maxf(0.0, at - 12.0) if at > 8.0 else 8.0
 		_begin_drive()
 
@@ -349,6 +373,8 @@ func _receive_snapshot(origin: Vector3, rotation: Quaternion, speed: float, stee
 		return
 	if absf(speed) > 250.0 or absf(steering) > 1.0:
 		return
+	if _hosting:
+		_guest_position = origin
 	remote_snapshot.emit(Transform3D(Basis(rotation.normalized()), origin), speed, steering)
 
 
@@ -356,3 +382,59 @@ func _receive_snapshot(origin: Vector3, rotation: Quaternion, speed: float, stee
 func _receive_lights(light_bits: int, indicator: int) -> void:
 	if _driving and _ready_to_drive and _is_partner() and light_bits == (light_bits & _LIGHT_MASK) and indicator >= 0 and indicator <= 3:
 		remote_lights_changed.emit(light_bits, indicator)
+
+# Only a fixed route started together counts. Joining in progress is free driving.
+func cross_line() -> void:
+	if not ranked or result_sent or not _ready_to_drive:
+		return
+	if _hosting:
+		_decide(true)
+	elif Time.get_ticks_msec() - _last_claim_ms >= 300:
+		_at_finish = true
+		_last_claim_ms = Time.get_ticks_msec()
+		_claim_finish.rpc_id(_SERVER_ID)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _claim_finish() -> void:
+	if _hosting and ranked and not result_sent and _is_partner() and _ready_to_drive:
+		# The last host-observed snapshot must agree with a plausible finish.
+		if _guest_position.distance_to(finish_point) <= 100.0 and Time.get_ticks_msec() - _round_started_ms >= course_length * 6.0:
+			_decide(false)
+
+func _decide(host_won: bool) -> void:
+	result_sent = true
+	_receive_result.rpc_id(_other_id, not host_won)
+	race_decided.emit(host_won)
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_result(won: bool) -> void:
+	if ranked and not result_sent and _is_partner():
+		result_sent = true
+		race_decided.emit(won)
+
+func request_rematch() -> void:
+	if not ranked or not result_sent or _rematch_local:
+		return
+	_rematch_local = true
+	_vote_rematch.rpc_id(_other_id)
+	_try_rematch()
+
+@rpc("any_peer", "call_remote", "reliable")
+func _vote_rematch() -> void:
+	if ranked and result_sent and _is_partner():
+		_rematch_remote = true
+		_try_rematch()
+
+func _try_rematch() -> void:
+	if _hosting and _rematch_local and _rematch_remote:
+		_restart_round.rpc_id(_other_id)
+		station = 8.0
+		spawn_station = 8.0
+		_begin_drive()
+
+@rpc("authority", "call_remote", "reliable")
+func _restart_round() -> void:
+	if ranked and _rematch_local and result_sent and _is_partner():
+		station = 8.0
+		spawn_station = 8.0
+		_begin_drive()

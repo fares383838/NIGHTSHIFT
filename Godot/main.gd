@@ -243,7 +243,7 @@ func _ready() -> void:
 	var saved_car := str(record.get_value("garage", "car_code", "GOLF_R"))
 	selected = 0
 	for i in range(CAR_DATA.size()):
-		if str(CAR_DATA[i]["code"]) == saved_car:
+		if str(CAR_DATA[i]["code"]) == saved_car and progression.owns_car(saved_car):
 			selected = i
 	camera_preference = clampi(int(record.get_value("settings", "camera", 0)), 0, CAMERA_COUNT - 1)
 	sound_enabled = bool(record.get_value("settings", "sound", true))
@@ -337,6 +337,7 @@ func _physics_process(dt: float) -> void:
 		_stream_endless()
 	elif world.miami:
 		world.stream_at(station)
+	var previous_speed := speed
 	var previous_station := station
 	var previous_lateral := lateral
 	_run_crashed = false
@@ -367,7 +368,8 @@ func _physics_process(dt: float) -> void:
 		if world.endless and traffic_enabled:
 			_update_rival(dt)
 	_project_dynamics()
-	if _lan_driving and world.reaches_finish(station) and road_speed > 0.0:
+	var lan_crossed: bool = _lan_driving and world.reaches_finish(station) and road_speed > 0.0
+	if lan_crossed:
 		station = world.route_length - 1.0
 		_reset_dynamics(0.0)
 	_sync_dynamics()
@@ -380,7 +382,8 @@ func _physics_process(dt: float) -> void:
 		var kind: int = world.segment_pool.route.kind(sector)
 		brain_memory.observe(absolute, sector, kind, pursuit.level, score.streak, _run_crashed)
 		difficulty_brain.advance(dt, brain_memory, _run_crashed)
-	if not _lan_driving:
+	if not _lan_driving or lan.ranked:
+		progression.sample(dt, speed, score.close_calls, score.best_streak)
 		run_distance_m += maxf(0.0, station - previous_station)
 		progression.observe(run_distance_m, score.total, passed, slalom_count, pursuit.level)
 		progression.observe_route(world.station_origin + previous_station, world.station_origin + station)
@@ -397,6 +400,10 @@ func _physics_process(dt: float) -> void:
 	if _lan_driving:
 		lan.station = world.station_origin + station
 		lan.publish(dt, player.global_transform, speed, steer_input, _lan_light_bits(), indicator_mode)
+		if lan.ranked and world.reaches_finish(station):
+			lan.cross_line()
+	elif _run_crashed and previous_speed - speed >= 18.0:
+		_end_run("ACCIDENT")
 	elif world.reaches_finish(station):
 		_finish()
 
@@ -627,6 +634,15 @@ func _pose(object: Node3D, at: float, offset: float, yaw: float = 0.0) -> void:
 	var frame := Basis(right, up, forward).rotated(up, -yaw)
 	object.transform = Transform3D(frame, world.point_at(at, offset))
 
+
+func _garage_select(index: int) -> void:
+	var info: Dictionary = CAR_DATA[index]
+	if progression.owns_car(info.code):
+		_select_car(index)
+	else:
+		car_choices[index].set_pressed_no_signal(false)
+		car_choices[selected].set_pressed_no_signal(true)
+		ui.lobby.offer_car(index)
 
 func _select_car(index: int) -> void:
 	if driver_models.size() != CAR_DATA.size():
@@ -1003,7 +1019,7 @@ func _write_run_save(snapshot: ConfigFile) -> Error:
 
 
 func _settle_progression() -> Error:
-	if progression == null or not progression.is_active():
+	if progression == null or not progression.is_active() or (_lan_driving and lan.ranked and not lan.result_sent):
 		return OK
 	var reward: int = progression.settle(_write_run_save)
 	var error: Error = progression.last_error
@@ -1015,6 +1031,19 @@ func _settle_progression() -> Error:
 		_show_save_status("")
 	return OK
 
+
+func _replay_summary() -> void:
+	if _settle_progression() != OK:
+		return
+	if _lan_driving:
+		if lan.ranked:
+			lan.request_rematch()
+			if state == "finished":
+				ui.post_race.replay.text = "EN ATTENTE DE L’AUTRE PILOTE"
+		else:
+			_leave_lan()
+	else:
+		_start()
 
 func _show_menu() -> void:
 	if driver_models.size() != CAR_DATA.size():
@@ -1057,6 +1086,7 @@ func _show_menu() -> void:
 		car.mesh.visible = false
 	_refresh_record()
 	ui.lobby.refresh()
+	ui.post_race.hide()
 	menu.show()
 	hud.hide()
 	touch.hide()
@@ -1123,10 +1153,14 @@ func _start(with_intro: bool = false) -> void:
 		brain_memory = null
 		route_brain = null
 		difficulty_brain = null
+	ui.post_race.hide()
+	if _lan_driving and lan.ranked:
+		lan.finish_point = world.point_at(world.route_length - 1.0)
+		lan.course_length = world.route_length
 	run_distance_m = 0.0
 	slalom_count = 0
 	last_run_reward = 0
-	if not _lan_driving:
+	if not _lan_driving or lan.ranked:
 		progression.begin_run(str(CAR_DATA[selected].code))
 	traffic_enabled = traffic_option.button_pressed and not _lan_driving
 	if not smoke and capture_path.is_empty():
@@ -2201,6 +2235,8 @@ func _build_lan() -> void:
 	lan.remote_joined.connect(_add_lan_car)
 	lan.remote_left.connect(_remove_lan_car)
 	lan.drive_started.connect(_start_lan_drive)
+	lan.race_decided.connect(_on_lan_result)
+	lan.remote_left.connect(_cancel_unfinished_lan)
 	server_browser = ServerBrowser.new()
 	server_browser.name = "ServerDirectory"
 	add_child(server_browser)
@@ -2261,7 +2297,22 @@ func _on_lan_ended(reason: String) -> void:
 	ui.set_lan_state("error", reason)
 
 
+func _cancel_unfinished_lan() -> void:
+	if _lan_driving and progression.is_active():
+		progression.abandon_unranked()
+
+func _on_lan_result(won: bool) -> void:
+	if not _lan_driving or not progression.is_active():
+		return
+	if ui.photo.visible:
+		ui.photo.close()
+	progression.mark_lan(1 if won else 2)
+	_end_run("VICTOIRE 1 CONTRE 1" if won else "DEUXIÈME PLACE")
+
 func _leave_lan() -> void:
+	_cancel_unfinished_lan()
+	if _settle_progression() != OK:
+		return
 	var was_driving := _lan_driving
 	_lan_driving = false
 	server_browser.stop_advertising()
@@ -2357,35 +2408,27 @@ func _resume() -> void:
 func _finish() -> void:
 	if state != "running" or not world.has_finish() or _lan_driving:
 		return
+	var total := elapsed + penalty
+	var prior := float(record.get_value("times", _record_key(), 0))
+	var faster := prior == 0 or total < prior
+	if not smoke and capture_path.is_empty():
+		if faster:
+			_finish_records["times"] = [_record_key(), total]
+		if floori(score.total) > int(record.get_value("scores", _record_key(), 0)):
+			_finish_records["scores"] = [_record_key(), floori(score.total)]
+	progression.mark_chrono(not world.miami, faster and prior > 0)
+	_end_run("ARRIVÉE", total)
+
+func _end_run(title: String, chrono := -1.0) -> void:
 	state = "finished"
 	_reset_held()
 	touch.hide()
-	var total := elapsed + penalty
-	var prior := float(record.get_value("times", _record_key(), 0))
-	var is_record := prior == 0 or total < prior
-	var final_score := floori(score.total)
-	var score_record := final_score > int(record.get_value("scores", _record_key(), 0))
-	if not smoke and capture_path.is_empty():
-		if is_record:
-			_finish_records["times"] = [_record_key(), total]
-		if score_record:
-			_finish_records["scores"] = [_record_key(), final_score]
-	if not world.miami:
-		progression.mark_finished()
+	hud.hide()
+	modal.hide()
+	progression.mark_ended()
 	var saved := _settle_progression() == OK
-	modal_title.text = "NOUVEAU RECORD" if saved and is_record else "ARRIVÉE"
-	result.text = "%s   ·   %d dépassements   ·   +%d s\n%d pts   ·   %d frôlements   ·   Combo %d" % [_time(total), passed, int(penalty), final_score, score.close_calls, score.best_streak]
-	if saved:
-		result.text += "\n+%d CR   ·   +%d XP   ·   %.2f km parcourus" % [last_run_reward, progression.last_xp, run_distance_m / 1000.0]
-		if not progression.last_missions.is_empty():
-			result.text += "\nMissions terminées : %d" % progression.last_missions.size()
-	else:
-		result.text += "\nRécompenses en attente. Rejouer ou retourner au garage relance la sauvegarde."
-	modal_action.text = "REJOUER    →"
-	ui.graphics_pause.hide()
-	ui.photo_button.hide()
-	ui.music_button.hide()
-	modal.show()
+	var receipt: Dictionary = progression.last_receipt if saved else {}
+	ui.post_race.present(title, receipt, chrono)
 
 
 func _time(seconds: float) -> String:

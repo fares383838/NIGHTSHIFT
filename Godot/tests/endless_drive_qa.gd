@@ -87,6 +87,10 @@ func _run() -> void:
 		_check(game.state == "paused", "Pause button")
 		await process_frame
 		_click(game.find_child("ReturnToGarage", true, false))
+		_check(game.state == "finished" and game.ui.post_race.visible, "Infinite session opens its receipt")
+		await process_frame
+		var actions: Control = game.ui.post_race.replay.get_parent()
+		_click(actions.get_child(1) as Button)
 		var disk := ConfigFile.new()
 		_check(game.state == "menu" and disk.load(Game.SAVE_PATH) == OK, "Garage exit saves the run")
 		var summary: Dictionary = game.progression.summary()
@@ -103,7 +107,7 @@ func _run() -> void:
 	game._advance_intro(game.INTRO_DURATION)
 	_check(game.progress.visible and game.ui.live_hud._distance.text.ends_with(" / 3.48 KM"), "Chrono distance and bar return")
 	_drive(game, 5000.0)
-	_check(game.state == "finished" and game.world.reaches_finish(game.station) and game.modal.visible, "Chrono still finishes automatically")
+	_check(game.state == "finished" and game.world.reaches_finish(game.station) and game.ui.post_race.visible, "Chrono still finishes automatically")
 	_check("wangan_finish" in game.progression.summary().completed_missions, "Chrono still awards the finish mission")
 	for detail in errors:
 		push_error(detail)

@@ -32,6 +32,7 @@ func _run() -> void:
 		quit(1)
 		return
 
+	game.endless_selected = false
 	game._start(true)
 	game._advance_intro(1.0)
 	_expect(game.state == "intro", "The rolling intro is active.")
@@ -87,7 +88,7 @@ func _run() -> void:
 	_expect(game.state == "finished", "Crossing the actual route finish triggers Main._finish().")
 	_expect(game.progression.summary()["runs"] == 3 and not game.progression.is_active(),
 		"Finishing settles the pending result.")
-	expected_reward = _pending_reward() + 60
+	expected_reward = floori(game.progression._new_distance * 0.065) + 85 + 60
 	_expect(game.last_run_reward == expected_reward and game.progression.summary()["credits"] == credits_before + expected_reward,
 		"Finishing credits the driven distance, score and finish mission, excluding the fixture jump.")
 	var finished_summary: Dictionary = game.progression.summary()
@@ -146,7 +147,7 @@ func _drive(ticks: int) -> void:
 
 
 func _pending_reward() -> int:
-	return floori(game.run_distance_m / 20.0) + floori(game.score.total / 100.0)
+	return game.progression.preview_reward()
 
 
 func _expect(condition: bool, description: String) -> void:

@@ -1,12 +1,16 @@
 shader_type spatial;
 varying vec2 facade;
 varying float rooftop;
+varying float height_fraction;
+varying flat float sunward;
 varying flat float building_seed;
 void vertex(){
 	vec3 dims=vec3(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[1].xyz),length(MODEL_MATRIX[2].xyz));
 	vec3 point=(VERTEX+vec3(.5))*dims;
 	facade=vec2(mix(point.z,point.x,abs(NORMAL.z)),point.y);
 	rooftop=abs(NORMAL.y);
+	height_fraction=VERTEX.y+.5;
+	sunward=.5+.5*dot(normalize(MODEL_NORMAL_MATRIX*NORMAL),vec3(.8,0.,.6));
 	building_seed=fract(dot(MODEL_MATRIX[3].xz,vec2(.073,.117)));
 }
 float rand_room(vec2 p){vec3 h=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)); h+=dot(h,h.yzx+33.33); return fract((h.x+h.y)*h.z);}
@@ -21,9 +25,16 @@ void fragment(){
 	float blinds=smoothstep(room*.65,room*.65+.035,p.y);
 	float lit=smoothstep(.70,.94,room)*(.42+.58*blinds);
 	float sill=1.-smoothstep(.10,.16,p.y);
-	vec3 tint=mix(vec3(.042,.115,.17),vec3(.24,.18,.28),room)*COLOR.rgb;
-	ALBEDO=mix(vec3(.13,.15,.19),tint*(.8+.32*blinds),glass);
-	METALLIC=mix(.16,.25,glass); ROUGHNESS=mix(.60,.37+.10*room,glass);
-	SPECULAR=mix(.23,.32,glass);
-	EMISSION=glass*(1.-sill)*lit*mix(vec3(.7,.40,.22),vec3(.78,.61,.47),room);
+	// Broad rose/gold sky reflections follow the facade, not random lit-room squares.
+	vec3 pastel = mix(COLOR.rgb,vec3(1.,.87,.76),.13);
+	float band = (1.-smoothstep(.12,.77,height_fraction))*(.12+.27*sunward);
+	vec3 sky = mix(pastel, vec3(.99,.62,.45), band);
+	vec3 pane_color = sky * (.77 + .13*room + .08*blinds);
+	vec3 stone = mix(pastel,vec3(.97,.88,.77),.45);
+	ALBEDO = mix(stone,pane_color,glass);
+	METALLIC = mix(.02,.13,glass);
+	ROUGHNESS = mix(.69,.42+.08*room,glass);
+	SPECULAR = mix(.20,.27,glass);
+	// Fill the shaded faces below the bloom threshold and keep warm rooms legible.
+	EMISSION = mix(stone,pane_color,glass)*.21 + glass*(1.-sill)*lit*vec3(.19,.11,.06);
 }

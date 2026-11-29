@@ -96,16 +96,44 @@ func run() -> void:
 	quit()
 
 func verify_streetscape(pool: Node3D) -> void:
-	for i in 4:
+	for i in pool.HOTEL_COUNT:
 		var tubes := false
 		var shop := false
-		var mesh: Mesh = pool.shapes[pool.Detail.HOTEL+i]
+		var mesh: Mesh = pool.hotel_meshes[i]
 		for surface in mesh.get_surface_count():
 			var material := mesh.surface_get_material(surface) as ShaderMaterial
 			if material:
 				shop = shop or material.shader == preload("res://miami_storefront.gdshader")
 				tubes = tubes or "EMISSION=COLOR.rgb" in material.shader.code
 		assert(shop and tubes)
+	var variants := {}
+	var colours := {}
+	var sequences := {}
+	var last_mesh: Mesh
+	var first_layout := []
+	for index in 16:
+		var section: int = pool.Route.section_at(index + pool.CoastRoute.OFFSET)
+		pool._dress_street(0, index, pool.route.kind(index), section)
+		var sequence := PackedStringArray()
+		for hotel: MeshInstance3D in pool.hotel_slots[0]:
+			assert(hotel.mesh != last_mesh)
+			last_mesh = hotel.mesh
+			var variant: int = pool.hotel_meshes.find(hotel.mesh)
+			sequence.append(str(variant))
+			variants[variant] = true
+			var tint: Color = hotel.get_instance_shader_parameter("stucco_tint")
+			colours[tint] = true
+			if index == 0:
+				first_layout.append([variant,hotel.transform,tint])
+		sequences[",".join(sequence)] = true
+	assert(variants.size() == 8 and colours.size() == pool.STUCCO.size() and sequences.size() >= 15)
+	pool._dress_street(0,0,pool.route.kind(0),pool.Route.section_at(pool.CoastRoute.OFFSET))
+	for i in pool.LOTS:
+		var hotel: MeshInstance3D = pool.hotel_slots[0][i]
+		assert(first_layout[i] == [pool.hotel_meshes.find(hotel.mesh),hotel.transform,hotel.get_instance_shader_parameter("stucco_tint")])
+	# Restore the slot's actual streamed segment, including its placement on curves.
+	var original: int = pool.tiles[0].get_meta("street_index")
+	pool._dress_street(0, original, pool.route.kind(original), pool.Route.section_at(original + pool.CoastRoute.OFFSET))
 	for layer in [pool.Detail.PLANTS,pool.Detail.DUNE,pool.Detail.LIFEGUARD]:
 		assert(pool.tiles[0].get_child(layer+1).multimesh.instance_count > 0)
 

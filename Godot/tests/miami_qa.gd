@@ -32,6 +32,7 @@ func run() -> void:
 			assert(game.world.miami and game.world.has_finish() != infinite)
 			var pool = game.world.segment_pool
 			assert(pool.visible and pool.finish.visible != infinite)
+			verify_palms(pool)
 			assert(game.world.route_length == 4680.0)
 			game.held["go"] = true
 			for tick in 45:
@@ -78,6 +79,21 @@ func run() -> void:
 	assert(not game.world.miami and game.world.has_finish())
 	print("MIAMI_QA_OK")
 	quit()
+
+func verify_palms(pool: Node3D) -> void:
+	assert(pool.palm_groups.size() == 3)
+	for group: MultiMesh in pool.palm_groups:
+		assert(group.visible_instance_count > 0 and group.visible_instance_count <= group.instance_count)
+		var bounds := group.mesh.get_aabb()
+		assert(absf(bounds.position.y) < 0.003)
+		assert(group.mesh.get_surface_count() == 3)
+		var leaves := group.mesh.surface_get_material(1) as StandardMaterial3D
+		assert(leaves.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR)
+		assert(leaves.cull_mode == BaseMaterial3D.CULL_DISABLED and leaves.albedo_texture != null)
+		for i in group.visible_instance_count:
+			var pose := group.get_instance_transform(i)
+			var height := bounds.size.y * pose.basis.y.length()
+			assert(pose.is_finite() and height >= 9.0 and height <= 14.0)
 
 func shot(path:String, title:String) -> void:
 	for i in 10:

@@ -22,6 +22,9 @@ var batches: Array = []
 var labels: Array[Label3D] = []
 var finish: MeshInstance3D
 var finish_text: Label3D
+const PALM_PACK := "res://assets/environment/miami/palm_tree_pack_lowpoly.glb"
+const PALM_ROWS := 9
+var palm_groups: Array[MultiMesh] = []
 var last_cell := -100
 var low := false
 
@@ -49,7 +52,8 @@ func prepare(world) -> void:
 	shader.code = "shader_type spatial; render_mode unshaded; void fragment(){ALBEDO=COLOR.rgb*2.1;}"
 	lit.shader = shader
 	neon.material = lit
-	shapes.assign([box,round_mesh,neon,_palm()])
+	shapes.assign([box,round_mesh,neon])
+	_prepare_palms()
 	var ocean := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(45000,45000)
@@ -90,46 +94,54 @@ func prepare(world) -> void:
 	finish.add_child(finish_text)
 	low = world._night_profile == 0
 
-func _palm() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var bark := Color("#835c46")
-	for step in 7:
-		var a := TAU*step/7.
-		var b := TAU*(step+1)/7.
-		var va := Vector3(cos(a),0,sin(a))
-		var vb := Vector3(cos(b),0,sin(b))
-		var crown := Vector3(.6,7.8,.2)
-		_quad_color(st, va*.27,vb*.27,crown+vb*.16,crown+va*.16,bark.darkened(.06*(step%3)))
-	for frond in 13:
-		var a := frond*2.4
-		var d := Vector3(cos(a),0,sin(a))
-		var crosswise := Vector3(-d.z,0,d.x)
-		var length := 3.1+float(frond%3)*.46
-		var crown := Vector3(.6,7.8,.2)
-		for j in 11:
-			var t := float(j)/11.
-			var u := float(j+1)/11.
-			var p := crown+d*length*t+Vector3.UP*(sin(t*PI)*1.15-t*t*.95)
-			var q := crown+d*length*u+Vector3.UP*(sin(u*PI)*1.15-u*u*.95)
-			var width := .10+.58*sin(PI*(.09+t*.88))
-			var col := Color("#487648").lightened(.08*(frond%3))
-			_quad_color(st,p-crosswise*.038,q-crosswise*.026,q+crosswise*.026,p+crosswise*.038,col)
-			for side: float in [-1.,1.]:
-				var tip := p+crosswise*width*side+d*.44-Vector3.UP*.34
-				_quad_color(st,p,q,tip+d*.13,tip,col)
-				_quad_color(st,p,q,q+crosswise*width*.34*side,p+crosswise*width*.34*side,col)
-	st.generate_normals()
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	st.set_material(mat)
-	return st.commit()
+func _prepare_palms() -> void:
+	# Load on entry to Miami. All trees share the pack's textures and three materials.
+	var pack := load(PALM_PACK) as PackedScene
+	var source := pack.instantiate()
+	for variant in 3:
+		var model := source.find_child("MiamiPalm%d" % (variant + 1), true, false) as MeshInstance3D
+		var group := MultiMesh.new()
+		group.transform_format = MultiMesh.TRANSFORM_3D
+		group.mesh = model.mesh
+		var leaves := group.mesh.surface_get_material(1) as StandardMaterial3D
+		leaves.diffuse_mode = BaseMaterial3D.DIFFUSE_LAMBERT_WRAP
+		leaves.backlight_enabled = true
+		leaves.backlight = Color(0.19, 0.24, 0.105)
+		leaves.alpha_scissor_threshold = 0.46
+		leaves.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		group.instance_count = PALM_ROWS * 13
+		group.visible_instance_count = 0
+		var instance := MultiMeshInstance3D.new()
+		instance.name = model.name
+		instance.multimesh = group
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(instance)
+		palm_groups.append(group)
+	source.free()
 
-func _quad_color(st: SurfaceTool,a:Vector3,b:Vector3,c:Vector3,d:Vector3,color:Color) -> void:
-	for p in [a,b,c,c,d,a]:
-		st.set_color(color.srgb_to_linear())
-		st.add_vertex(p)
+func _palm_layout(kind:int, section:int, style:int) -> Array:
+	# One of each specimen per row. Local RNG keeps traffic and route seeds independent.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(kind, section, style))
+	var placements := [[], [], []]
+	for row in PALM_ROWS:
+		var first := rng.randi_range(0, 2)
+		var step := 1 if rng.randf() < 0.5 else 2
+		for strip in 3:
+			var variant := (first + strip * step) % 3
+			var station := 5.0 + row * 30.0
+			var base := Vector3(6.7, 0.72, 0)
+			if strip == 1:
+				station += rng.randf_range(2.0, 10.0)
+				base = Vector3(rng.randf_range(-14.0, -10.8), -1.6, 0)
+			elif strip == 2:
+				station += rng.randf_range(4.0, 12.0)
+				base = Vector3(rng.randf_range(22.0, 23.5), -1.0, 0)
+			var frame := Route.local_frame(kind, section, station)
+			var rotation := Basis(Vector3.UP, rng.randf_range(-PI, PI))
+			var size := rng.randf_range(0.91, 1.085)
+			placements[variant].append(frame * Transform3D(rotation.scaled(Vector3.ONE * size), base))
+	return placements
 
 func _item(group:int, f:Transform3D, p:Vector3, size:Vector3, tint:Color, yaw:=0.0) -> void:
 	batches[group].append([f*Transform3D(Basis(Vector3.UP,yaw).scaled_local(size),p),tint.srgb_to_linear()])
@@ -159,7 +171,7 @@ func _block(k:int,section:int,style:int) -> Array:
 	var key := Vector3i(k,section,style)
 	if cache.has(key):
 		return cache[key]
-	batches = [[],[],[],[]]
+	batches = [[],[],[]]
 	var trim := Color("#e7ddd1")
 	var cyan := Color("#46dfef")
 	var pink := Color("#ff70ad")
@@ -170,8 +182,7 @@ func _block(k:int,section:int,style:int) -> Array:
 			if j%2==0:
 				_item(2,f,Vector3(x,.69,0),Vector3(.16,.06,.24),Color("#efb96b"))
 		if j%3==0:
-			for x:float in [-10.,6.7]:
-				_item(3,f,Vector3(x,-1.6 if x<0 else .60,0),Vector3.ONE*(.85+.12*(j%4)),Color.WHITE,j*.87)
+			_item(1,f,Vector3(6.7,.36,0),Vector3(.98,.72,1.28),trim)
 		if j%6==1:
 			_item(1,f,Vector3(6.7,4.2,0),Vector3(.16,8.4,.16),trim)
 			for side:float in [-1.,1.]:
@@ -225,7 +236,7 @@ func _block(k:int,section:int,style:int) -> Array:
 				var b:=float(j+1)/12.
 				_beam_at(f,Vector3(lerpf(-7.1,20.6,a),16+4*sin(PI*a),0),Vector3(lerpf(-7.1,20.6,b),16+4*sin(PI*b),0),.65,trim)
 	var data:Array=[_ground(k,section)]
-	for group in 4:
+	for group in shapes.size():
 		var mm := MultiMesh.new()
 		mm.transform_format=MultiMesh.TRANSFORM_3D
 		mm.use_colors=true
@@ -235,6 +246,7 @@ func _block(k:int,section:int,style:int) -> Array:
 			mm.set_instance_transform(n,batches[group][n][0])
 			mm.set_instance_color(n,batches[group][n][1])
 		data.append(mm)
+	data.append(_palm_layout(k, section, style))
 	cache[key]=data
 	return data
 
@@ -253,6 +265,8 @@ func advance(station:float,budget:PerformanceManager=null) -> void:
 	last_cell=cell
 	_budget_tier=reach
 	active_segments=0
+	var counts := PackedInt32Array([0, 0, 0])
+	var palm_reach := 2 if low else (3 if _mobile_view else 5)
 	for i in tiles.size():
 		var index:=cell-2+posmod(i-cell+2,tiles.size())
 		var tile:=tiles[i]
@@ -264,15 +278,24 @@ func advance(station:float,budget:PerformanceManager=null) -> void:
 		var style:=posmod(index,4)
 		var key:=Vector3i(k,Route.section_at(index+CoastRoute.OFFSET),style)
 		tile.transform=route.anchor(index)
+		var data := _block(k, key.y, style)
 		if tile.get_meta("block",Vector3i(-1,-1,-1))!=key:
 			tile.set_meta("block",key)
-			var data:=_block(k,key.y,style)
 			tile.get_child(0).mesh=data[0]
-			for j in 4:
+			for j in shapes.size():
 				tile.get_child(j+1).multimesh=data[j+1]
 			labels[i].text=HOTELS[style]
 			labels[i].transform=Route.local_frame(k,key.y,24).translated_local(Vector3(26.16,6.8,7))
 			labels[i].rotate_object_local(Vector3.UP,-PI*.5)
+
+		if index >= cell - 2 and index <= cell + palm_reach:
+			var layouts: Array = data.back()
+			for variant in palm_groups.size():
+				for local: Transform3D in layouts[variant]:
+					palm_groups[variant].set_instance_transform(counts[variant], tile.transform * local)
+					counts[variant] += 1
+	for variant in palm_groups.size():
+		palm_groups[variant].visible_instance_count = counts[variant]
 
 func set_mobile_material(enabled:bool) -> void:
 	_mobile_view=enabled

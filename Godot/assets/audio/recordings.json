@@ -1,0 +1,239 @@
+{
+  "skyline": [
+    {
+      "file": "skyline_idle.wav",
+      "rpm": 1050,
+      "duration": 1.3450113378684807,
+      "rms": 0.11547747186628503,
+      "wrap_step": 0.0008909060836241045
+    },
+    {
+      "file": "skyline_low.wav",
+      "rpm": 1450,
+      "duration": 0.6950113378684807,
+      "rms": 0.17,
+      "wrap_step": 0.007892558373118294
+    },
+    {
+      "file": "skyline_mid.wav",
+      "rpm": 2850,
+      "duration": 0.5950113378684807,
+      "rms": 0.13381972464435773,
+      "wrap_step": 0.0012371759274467098
+    },
+    {
+      "file": "skyline_high.wav",
+      "rpm": 3550,
+      "duration": 0.5950113378684807,
+      "rms": 0.1472824447660552,
+      "wrap_step": 0.010113647991825625
+    }
+  ],
+  "porsche": [
+    {
+      "file": "porsche_idle.wav",
+      "rpm": 1000,
+      "duration": 0.9450113378684807,
+      "rms": 0.12487816312355064,
+      "wrap_step": 0.00891505314673638
+    },
+    {
+      "file": "porsche_low.wav",
+      "rpm": 2400,
+      "duration": 0.5950113378684807,
+      "rms": 0.14510411923799305,
+      "wrap_step": 0.015609879002289828
+    },
+    {
+      "file": "porsche_mid.wav",
+      "rpm": 2550,
+      "duration": 0.5949886621315192,
+      "rms": 0.12303407100402552,
+      "wrap_step": 0.02102188074174921
+    },
+    {
+      "file": "porsche_high.wav",
+      "rpm": 3300,
+      "duration": 0.5950113378684807,
+      "rms": 0.12089002049759515,
+      "wrap_step": 0.01609422377010973
+    }
+  ],
+  "motor": [
+    {
+      "file": "motor_idle.wav",
+      "rpm": 1400,
+      "duration": 0.5950113378684807,
+      "rms": 0.13992718221383627,
+      "wrap_step": 0.0006132446319141172
+    },
+    {
+      "file": "motor_low.wav",
+      "rpm": 2700,
+      "duration": 0.5449886621315193,
+      "rms": 0.13700383329882682,
+      "wrap_step": 0.015852943781810208
+    },
+    {
+      "file": "motor_mid.wav",
+      "rpm": 3000,
+      "duration": 0.5449886621315193,
+      "rms": 0.14715986913122892,
+      "wrap_step": 0.0021557998422810365
+    },
+    {
+      "file": "motor_high.wav",
+      "rpm": 3400,
+      "duration": 0.49498866213151926,
+      "rms": 0.1144216311064427,
+      "wrap_step": 0.007660483803255264
+    }
+  ],
+  "golf": [
+    {
+      "file": "golf_idle.wav",
+      "source": "https://freesound.org/people/EverydaySounds/sounds/268622/",
+      "start_s": 498.0,
+      "duration_s": 1.5,
+      "reference_rpm_estimate": 850.0,
+      "rms": 0.155,
+      "peak": 0.31874500372758025,
+      "loop_seconds": 1.4353514739229025
+    },
+    {
+      "file": "golf_low.wav",
+      "source": "https://freesound.org/people/EverydaySounds/sounds/268622/",
+      "start_s": 470.0,
+      "duration_s": 1.1,
+      "reference_rpm_estimate": 2200.0,
+      "rms": 0.15499999999999997,
+      "peak": 0.3128451053320905,
+      "loop_seconds": 1.0620181405895692
+    },
+    {
+      "file": "golf_mid.wav",
+      "source": "https://freesound.org/people/EverydaySounds/sounds/268622/",
+      "start_s": 34.05,
+      "duration_s": 0.95,
+      "reference_rpm_estimate": 4100.0,
+      "rms": 0.09982041902554672,
+      "peak": 0.42,
+      "loop_seconds": 0.8752380952380953
+    },
+    {
+      "file": "golf_high.wav",
+      "source": "https://freesound.org/people/EverydaySounds/sounds/268622/",
+      "start_s": 57.45,
+      "duration_s": 1.05,
+      "reference_rpm_estimate": 6500.0,
+      "rms": 0.11395126216596947,
+      "peak": 0.42,
+      "loop_seconds": 0.9879818594104308
+    },
+    {
+      "file": "golf_dsg_0.wav",
+      "source": "https://freesound.org/people/EverydaySounds/sounds/268622/",
+      "start_s": 7.85,
+      "duration_s": 0.16,
+      "effect": "DSG-style transient recomposed from recorded exhaust"
+    },
+    {
+      "file": "golf_dsg_1.wav",
+      "source": "https://freesound.org/people/EverydaySounds/sounds/268622/",
+      "start_s": 39.85,
+      "duration_s": 0.175,
+      "effect": "DSG-style transient recomposed from recorded exhaust"
+    },
+    {
+      "file": "golf_dsg_2.wav",
+      "source": "https://freesound.org/people/EverydaySounds/sounds/268622/",
+      "start_s": 59.0,
+      "duration_s": 0.19,
+      "effect": "DSG-style transient recomposed from recorded exhaust"
+    }
+  ],
+  "golf_reference_private": [
+    {
+      "file": "golf_ref_idle.wav",
+      "approved_audition_sha256": "a9f956be850141200a7cb6e61d0a5b3d168945502b6004735870f856955cd35f",
+      "audition_start_seconds": 10.15,
+      "excerpt_seconds": 1.1,
+      "reference_rpm_estimate": 950.0,
+      "source": "https://www.youtube.com/watch?v=dmex5gWmJHc",
+      "author": "Johan De Haes / Proefritten",
+      "usage_status": "Private prototype excerpt. Reuse/publication rights not obtained.",
+      "processing": "35 ms loop overlap and common gain 0.48; no additional EQ, saturation or pitch stabilisation.",
+      "peak": 0.1315576171875,
+      "rms": 0.026612550471747827
+    },
+    {
+      "file": "golf_ref_low.wav",
+      "approved_audition_sha256": "a9f956be850141200a7cb6e61d0a5b3d168945502b6004735870f856955cd35f",
+      "audition_start_seconds": 0.08,
+      "excerpt_seconds": 0.46,
+      "reference_rpm_estimate": 4200.0,
+      "source": "https://www.youtube.com/watch?v=dmex5gWmJHc",
+      "author": "Johan De Haes / Proefritten",
+      "usage_status": "Private prototype excerpt. Reuse/publication rights not obtained.",
+      "processing": "35 ms loop overlap and common gain 0.48; no additional EQ, saturation or pitch stabilisation.",
+      "peak": 0.243193359375,
+      "rms": 0.08021291084226118
+    },
+    {
+      "file": "golf_ref_mid.wav",
+      "approved_audition_sha256": "a9f956be850141200a7cb6e61d0a5b3d168945502b6004735870f856955cd35f",
+      "audition_start_seconds": 1.35,
+      "excerpt_seconds": 0.95,
+      "reference_rpm_estimate": 5500.0,
+      "source": "https://www.youtube.com/watch?v=dmex5gWmJHc",
+      "author": "Johan De Haes / Proefritten",
+      "usage_status": "Private prototype excerpt. Reuse/publication rights not obtained.",
+      "processing": "35 ms loop overlap and common gain 0.48; no additional EQ, saturation or pitch stabilisation.",
+      "peak": 0.2113916015625,
+      "rms": 0.0601373112907134
+    },
+    {
+      "file": "golf_ref_high.wav",
+      "approved_audition_sha256": "a9f956be850141200a7cb6e61d0a5b3d168945502b6004735870f856955cd35f",
+      "audition_start_seconds": 2.48,
+      "excerpt_seconds": 1.02,
+      "reference_rpm_estimate": 6300.0,
+      "source": "https://www.youtube.com/watch?v=dmex5gWmJHc",
+      "author": "Johan De Haes / Proefritten",
+      "usage_status": "Private prototype excerpt. Reuse/publication rights not obtained.",
+      "processing": "35 ms loop overlap and common gain 0.48; no additional EQ, saturation or pitch stabilisation.",
+      "peak": 0.2928369140625,
+      "rms": 0.08610099350438416
+    },
+    {
+      "file": "golf_ref_dsg_0.wav",
+      "approved_audition_sha256": "a9f956be850141200a7cb6e61d0a5b3d168945502b6004735870f856955cd35f",
+      "audition_start_seconds": 0.48,
+      "excerpt_seconds": 0.17,
+      "source": "https://www.youtube.com/watch?v=dmex5gWmJHc",
+      "author": "Johan De Haes / Proefritten",
+      "usage_status": "Private prototype excerpt. Reuse/publication rights not obtained.",
+      "processing": "Short edge fades and gain only."
+    },
+    {
+      "file": "golf_ref_dsg_1.wav",
+      "approved_audition_sha256": "a9f956be850141200a7cb6e61d0a5b3d168945502b6004735870f856955cd35f",
+      "audition_start_seconds": 5.94,
+      "excerpt_seconds": 0.18200000000000002,
+      "source": "https://www.youtube.com/watch?v=dmex5gWmJHc",
+      "author": "Johan De Haes / Proefritten",
+      "usage_status": "Private prototype excerpt. Reuse/publication rights not obtained.",
+      "processing": "Short edge fades and gain only."
+    },
+    {
+      "file": "golf_ref_dsg_2.wav",
+      "approved_audition_sha256": "a9f956be850141200a7cb6e61d0a5b3d168945502b6004735870f856955cd35f",
+      "audition_start_seconds": 9.4,
+      "excerpt_seconds": 0.194,
+      "source": "https://www.youtube.com/watch?v=dmex5gWmJHc",
+      "author": "Johan De Haes / Proefritten",
+      "usage_status": "Private prototype excerpt. Reuse/publication rights not obtained.",
+      "processing": "Short edge fades and gain only."
+    }
+  ]
+}

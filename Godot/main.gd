@@ -1,0 +1,2639 @@
+extends Node3D
+
+const World = preload("res://world.gd")
+const TouchControls = preload("res://touch_controls.gd")
+const GarageTuning = preload("res://garage_tuning.gd")
+const GarageVisuals = preload("res://garage_visuals.gd")
+const RivalDuel = preload("res://rival_duel.gd")
+const ArcadeFeel = preload("res://arcade_feel.gd")
+const TRACKS := ["Afterglow", "Bay Signal"]
+const TRACK_FILES := ["res://assets/audio/wangan_afterglow.wav", "res://assets/audio/wangan_bay_signal.wav"]
+const MemorySystem = preload("res://memory_system.gd")
+const RouteBrain = preload("res://route_brain.gd")
+const DifficultyBrain = preload("res://difficulty_brain.gd")
+const PerformanceManager = preload("res://performance_manager.gd")
+const CoastalMist = preload("res://coastal_mist.gd")
+const RaceUI = preload("res://race_ui.gd")
+const RenderQuality = preload("res://render_quality.gd")
+const VehicleVisuals = preload("res://vehicle_visuals.gd")
+const VehiclePhysics = preload("res://vehicle_physics.gd")
+const ArcadeVehicle = preload("res://arcade_vehicle.gd")
+const RiskScore = preload("res://risk_score.gd")
+const DriverProgress = preload("res://driver_progress.gd")
+const Pursuit = preload("res://pursuit.gd")
+const PURSUIT_FLASH_COLORS := [Color("#2e70ff"), Color("#ff223e")]
+const NpcDriver = preload("res://npc_driver.gd")
+const TrafficWheels = preload("res://traffic_wheels.gd")
+const SpeedFeel = preload("res://speed_feel.gd")
+const DRIVE_KEYS := {KEY_Z: "go", KEY_Q: "left", KEY_S: "reverse", KEY_D: "right"}
+const HighBeams = preload("res://high_beams.gd")
+const LowBeams = preload("res://low_beams.gd")
+const LanSession = preload("res://lan_session.gd")
+const RemoteLanCar = preload("res://remote_lan_car.gd")
+const ServerBrowser = preload("res://server_browser.gd")
+const CarPaint = preload("res://car_paint.gd")
+const GolfRearLamps = preload("res://golf_rear_lamps.gd")
+const TrafficLights = preload("res://traffic_lights.gd")
+const SIGNAL_LENSES := {
+	"GOLF_R": ["", "light_glass"],
+	"BNR34": ["Material.009", "Material"],
+	"S14": ["Material.010", "Material.009"],
+	"930": ["Material.011", "Material.013"],
+	"A45S": ["red_glass", "a45MAT_Glass_048"],
+}
+const FLEET := preload("res://fleet_catalog.gd")
+const VehicleAudio = preload("res://vehicle_audio.gd")
+const Cockpit = preload("res://cockpit.gd")
+const CAMERA_COCKPIT := 3
+const CAMERA_COUNT := 4
+const CAR_DATA = [
+	{
+		"title": "Volkswagen Golf R", "code": "GOLF_R", "display_code": "2019", "short_label": "GOLF R", "label": "Golf R",
+		"asset": "res://GolfR2019.tscn",
+		"traffic": "res://assets/GolfR2019TrafficWheels.glb", "paint": "CarPaint",
+		"cylinders": 4, "length": 4.276, "width": 1.799, "tag": "2.0 TSI · 4MOTION · DSG 7"
+	},
+	{
+		"title": "Nissan Skyline GT-R", "code": "BNR34", "label": "Skyline GT-R",
+		"asset": "res://assets/SkylineR34.glb",
+		"traffic": "res://assets/SkylineR34TrafficWheels.glb", "paint": "Material_001",
+		"cylinders": 6, "length": 4.60, "width": 1.883, "tag": "COUPÉ · 4 ROUES MOTRICES"
+	},
+	{
+		"title": "Nissan Silvia 200SX", "code": "S14", "label": "Silvia 200SX",
+		"asset": "res://assets/SilviaS14.glb",
+		"traffic": "res://assets/SilviaS14TrafficWheels.glb", "paint": "Material_003",
+		"cylinders": 4, "length": 4.50, "width": 1.903, "tag": "COUPÉ · PROPULSION"
+	},
+	{
+		"title": "Porsche 911 Turbo", "code": "930", "label": "911 Turbo",
+		"asset": "res://assets/Porsche930.glb",
+		"traffic": "res://assets/Porsche930TrafficWheels.glb", "paint": "Material_002",
+		"cylinders": 6, "length": 4.291, "width": 1.765, "tag": "COUPÉ · PROPULSION"
+	},
+	{
+		"title": "Mercedes-AMG A 45 S", "code": "A45S", "display_code": "2020", "short_label": "A 45 S", "label": "A 45 S",
+		"asset": "res://assets/cars/MercedesA45S.tscn", "paint": "a45MAT_A45_S_Base_074",
+		"cylinders": 4, "length": 4.445, "width": 1.850, "tag": "2.0 TURBO · 421 CH · 8G-DCT",
+		"badges": ["Class A", "AWD", "4MATIC+"],
+		"exhausts": [Vector3(-0.594, 0.276, -2.177), Vector3(-0.468, 0.276, -2.177),
+			Vector3(0.468, 0.276, -2.177), Vector3(0.594, 0.276, -2.177)]
+	}
+] + FLEET.CARS
+const ACCENT = Color("#ff9364")
+const TEXT = Color("#fff5eb")
+const SECONDARY = Color("#c0c9d1")
+const LANE = 3.5
+const INTRO_DURATION := 2.7
+const INTRO_SPEED := 5.0  # m/s
+const SAVE_PATH = "user://wangan.cfg"
+const DISPLAY_FONT = "res://assets/BarlowCondensed-BoldItalic.ttf"
+const LABEL_FONT = "res://assets/BarlowCondensed-SemiBold.ttf"
+const PAINTS = [
+	{"label": "Origine", "color": Color.WHITE},
+	{"label": "Argent", "color": Color("#aebbc9")},
+	{"label": "Graphite", "color": Color("#363944")},
+	{"label": "Cuivre", "color": Color("#a14735")}
+]
+
+var world
+var lobby_background: Node3D
+var player := Node3D.new()
+var chassis := Node3D.new()
+var camera := Camera3D.new()
+var driver_models: Array[PackedScene] = []
+var traffic_models: Array[PackedScene] = []
+var selected := 0
+var player_model: Node3D
+var vehicle_rig: RefCounted
+var high_beams: HighBeams
+var low_beams: LowBeams
+var lan: LanSession
+var endless_selected := false
+var tuning: GarageTuning
+var rival := RivalDuel.new()
+var rival_kit: Node3D
+var arcade_feel: ArcadeFeel
+var rail_scrape := false
+var music_track := 0
+var music_player: AudioStreamPlayer
+var _route_rng := RandomNumberGenerator.new()
+var brain_memory: MemorySystem
+var route_brain: RouteBrain
+var difficulty_brain: DifficultyBrain
+var performance_manager := PerformanceManager.new()
+var _lan_driving := false
+var server_browser: ServerBrowser
+var _closing_game := false
+var _remote_car: RemoteLanCar
+var _weave_lane := -1
+var _weave_direction := 0
+var _weave_time := -INF
+var player_signals: TrafficLights
+var indicator_mode := GolfRearLamps.Indicator.OFF
+var _indicator_clock := 0.0
+var cockpit: RefCounted
+var dynamics: RefCounted
+var car_choices: Array[Button] = []
+var paints: Array[Button] = []
+var contact_shadow: Material
+var traffic: Array[Dictionary] = []
+var traffic_ai := preload("res://traffic_ai.gd").new(LANE)
+var opposing_traffic: Array[Dictionary] = []
+var score := RiskScore.new()
+var pursuit := Pursuit.new()
+var arcade_enabled := true
+var pursuit_enabled := true
+var _run_crashed := false
+var driving_effects: Node3D
+var camera_roll := 0.0
+var speed_feel := SpeedFeel.new()
+var _camera_anchor := Vector3.ZERO
+var speed := 0.0
+var station := 0.0
+var lateral := 0.0
+var lateral_speed := 0.0
+var road_speed := 0.0
+var heading_offset := 0.0
+var steer_input := 0.0
+var brake_input := false
+var gas_input := false
+var gear := 1
+var engine_rpm := 950.0
+var redline_rpm := 8000.0
+var shift_delay := 0.0
+var impact := 0.0
+var elapsed := 0.0
+var damage_delay := 0.0
+var penalty := 0.0
+var passed := 0
+var camera_mode := 0
+var looking_back := false
+var camera_preference := 0
+var state := "menu"
+var _paused_from := "running"
+var _intro_time := 0.0
+var _hud_fade: Tween
+var rng := RandomNumberGenerator.new()
+var _traffic_profiles := RandomNumberGenerator.new()
+var record := ConfigFile.new()
+var progression: RefCounted
+var _save_load_error: Error = OK
+var _finish_records: Dictionary = {}
+var run_distance_m := 0.0
+var slalom_count := 0
+var last_run_reward := 0
+var camera_target := Vector3.ZERO
+var traffic_enabled := true
+var using_touch := false
+var simulate_touch := false
+var touch_scale := 1.0
+var touch_opacity := 0.85
+var mobile_profile := -1
+var held := {"left": false, "right": false, "go": false, "brake": false}
+var keyboard := {}
+var _keyboard_beams := false
+var _keyboard_look_back := false
+var ui: CanvasLayer
+var layout: Control
+var menu: PanelContainer
+var hud: Control
+var modal: PanelContainer
+var touch: TouchControls
+var speed_label: Label
+var time_label: Label
+var progress: ProgressBar
+var overtakes_label: Label
+var section_label: Label
+var message: Label
+var selection: Label
+var record_label: Label
+var result: Label
+var modal_title: Label
+var modal_action: Button
+var traffic_option: CheckButton
+var engine_audio: Node
+var sound_enabled := true
+var graphics_options: Dictionary
+var assists_enabled := true
+var smoke := false
+var capture_path := ""
+var display_font: Font
+var label_font: Font
+
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	smoke = "--smoke" in args
+	for arg in args:
+		if arg.begins_with("--capture="):
+			capture_path = arg.trim_prefix("--capture=")
+	get_tree().auto_accept_quit = false
+	var load_error := record.load(SAVE_PATH)
+	if load_error != OK and load_error != ERR_FILE_NOT_FOUND:
+		record.clear()
+		_save_load_error = load_error
+	endless_selected = bool(record.get_value("settings", "endless_selected", load_error == ERR_FILE_NOT_FOUND))
+	progression = DriverProgress.new(record)
+	tuning = GarageTuning.new(record)
+	music_track = clampi(int(record.get_value("settings", "music_track", 0)), 0, TRACKS.size())
+	# Stable car identifiers also migrate older index-only saves to the new default Golf.
+	var saved_car := str(record.get_value("garage", "car_code", "GOLF_R"))
+	selected = 0
+	for i in range(CAR_DATA.size()):
+		if str(CAR_DATA[i]["code"]) == saved_car:
+			selected = i
+	camera_preference = clampi(int(record.get_value("settings", "camera", 0)), 0, CAMERA_COUNT - 1)
+	sound_enabled = bool(record.get_value("settings", "sound", true))
+	assists_enabled = bool(record.get_value("settings", "assists", true))
+	arcade_enabled = bool(record.get_value("settings", "arcade", true))
+	pursuit_enabled = bool(record.get_value("settings", "pursuit", true))
+	graphics_options = RenderQuality.saved_options(record)
+	mobile_profile = RenderQuality.saved_mobile_profile(record)
+	simulate_touch = "--touch-preview" in args or bool(record.get_value("touch", "simulate", false))
+	touch_scale = clampf(float(record.get_value("touch", "size", 1.0)), 0.75, 1.25)
+	touch_opacity = clampf(float(record.get_value("touch", "opacity", 0.85)), 0.35, 1.0)
+	using_touch = OS.has_feature("mobile") or simulate_touch
+	display_font = load(DISPLAY_FONT) as Font
+	label_font = load(LABEL_FONT) as Font
+	world = World.new()
+	world.name = "Yokohama"
+	add_child(world)
+	_build_ui()
+	if _save_load_error != OK:
+		_show_save_status("Sauvegarde illisible · fichier conservé : " + error_string(_save_load_error))
+	if not world.load_route():
+		selection.text = "Le tracé de Yokohama n’a pas pu être chargé."
+		if smoke:
+			get_tree().quit(1)
+		return
+	for info in CAR_DATA:
+		if not ResourceLoader.exists(info.asset, "PackedScene"):
+			selection.text = "Modèle 3D manquant : " + str(info["label"])
+			if smoke:
+				get_tree().quit(1)
+			return
+		driver_models.append(null if info.get("fleet", false) else load(info.asset) as PackedScene)
+		if info.has("traffic"):
+			var traffic_model := load(info.traffic) as PackedScene
+			if traffic_model == null:
+				push_error("Modèle trafic 3D manquant : " + str(info.label))
+				if smoke:
+					get_tree().quit(1)
+				return
+			traffic_models.append(traffic_model)
+	world.build()
+	lobby_background = preload("res://lobby_background.tscn").instantiate()
+	add_child(lobby_background)
+	world.install_night_lighting(lobby_background.camera.environment,
+			lobby_background.get_node("RoseKey"), lobby_background.get_node("VioletRim"))
+	if RenderingServer.get_current_rendering_method() == "forward_plus":
+		var banks := CoastalMist.new()
+		world.add_child(banks)
+		banks.build(world)
+	RenderQuality.apply_display(get_window(), _active_graphics())
+	_apply_graphics_profile()
+	get_window().size_changed.connect(func() -> void:
+		RenderQuality.apply_viewport(get_viewport(), _active_graphics())
+	)
+	_make_contact_shadow()
+	player.name = "Player"
+	add_child(player)
+	var wheel_fill := lobby_background.get_node("WheelFill").duplicate(0) as OmniLight3D
+	wheel_fill.name = "WheelFill"
+	player.add_child(wheel_fill)
+	wheel_fill.visible = mobile_profile < 0
+	_add_contact_shadow(player)
+	chassis.name = "Chassis"
+	player.add_child(chassis)
+	add_child(camera)
+	camera.current = true
+	camera.near = 0.12
+	camera.far = RenderQuality.MOBILE_FAR[mobile_profile] if mobile_profile >= 0 else RenderQuality.RACE_FAR_PC
+	camera.fov = 63
+	_build_traffic()
+	_build_rival_kit()
+	_build_opposing_traffic()
+	_configure_traffic_rendering()
+	_build_pursuit()
+	driving_effects = preload("res://driving_effects.gd").new()
+	add_child(driving_effects)
+	_build_audio()
+	_select_car(selected)
+	_build_lan()
+	_show_menu()
+	if smoke:
+		_run_smoke.call_deferred()
+	elif not capture_path.is_empty():
+		_capture_preview.call_deferred()
+
+
+func _physics_process(dt: float) -> void:
+	if state != "running":
+		return
+	if world.endless:
+		_stream_endless()
+	var previous_station := station
+	var previous_lateral := lateral
+	_run_crashed = false
+	rail_scrape = false
+	var previous_gear := gear
+	var previous_rpm := engine_rpm
+	steer_input = float(_control("right")) - float(_control("left"))
+	var reverse := _control("reverse")
+	var manual_brake := _control("brake")
+	var forward_speed: float = dynamics.velocity.dot(Vector2.from_angle(dynamics.yaw))
+	brake_input = manual_brake or (reverse and forward_speed > 0.30)
+	gas_input = not brake_input and not reverse and _control("go")
+	NpcDriver.road_frame(dynamics, world, station)
+	dynamics.step_drive(dt, steer_input, float(gas_input), float(manual_brake), reverse)
+	_project_dynamics()
+	if station <= 0.001 and road_speed < 0.0:
+		_reset_dynamics(0.0)
+	_resolve_barriers()
+	elapsed += dt
+	damage_delay = maxf(0, damage_delay - dt)
+	if not _lan_driving:
+		_update_traffic(dt, previous_station, previous_lateral)
+		_update_opposing_traffic(dt)
+		_report_dangerous_weave()
+		_update_pursuit(dt, previous_station, previous_lateral)
+		_resolve_npc_contacts(traffic, pursuit.units)
+		_resolve_npc_contacts(opposing_traffic, [], -1.0)
+		if world.endless and traffic_enabled:
+			_update_rival(dt)
+	_project_dynamics()
+	if _lan_driving and world.reaches_finish(station) and road_speed > 0.0:
+		station = world.route_length - 1.0
+		_reset_dynamics(0.0)
+	_sync_dynamics()
+	if _run_crashed:
+		score.collision()
+	score.update(dt, speed)
+	if world.endless and not _lan_driving:
+		var absolute: float = world.station_origin + station
+		var sector := floori(absolute / World.Route.LENGTH)
+		var kind: int = world.segment_pool.route.kind(sector)
+		brain_memory.observe(absolute, sector, kind, pursuit.level, score.streak, _run_crashed)
+		difficulty_brain.advance(dt, brain_memory, _run_crashed)
+	if not _lan_driving:
+		run_distance_m += maxf(0.0, station - previous_station)
+		progression.observe(run_distance_m, score.total, passed, slalom_count, pursuit.level)
+		progression.observe_route(world.station_origin + previous_station, world.station_origin + station)
+	_update_player_pose(dt)
+	if world._pc_ultra:
+		low_beams.update_pc_rear(brake_input,dynamics.reverse_engaged)
+	if indicator_mode != GolfRearLamps.Indicator.OFF:
+		if not vehicle_rig._golf_rear_lamps:
+			_indicator_clock = fposmod(_indicator_clock + dt, GolfRearLamps.FLASH_PERIOD)
+		_update_player_signals()
+	driving_effects.advance(dt, player, dynamics, lateral, impact, rail_scrape, mobile_profile == 0)
+	arcade_feel.advance(dt, previous_gear, gear, previous_rpm / maxf(redline_rpm, 1.0), gas_input, mobile_profile == 0)
+	_update_hud()
+	if _lan_driving:
+		lan.station = world.station_origin + station
+		lan.publish(dt, player.global_transform, speed, steer_input, _lan_light_bits(), indicator_mode)
+	elif world.reaches_finish(station):
+		_finish()
+
+
+# Keep road-space floats used by traffic and pursuit near zero. Only their
+# longitudinal coordinates change frame. Physical poses, timers and velocities
+# stay continuous and the progression frontier is always in session metres.
+func _stream_endless() -> void:
+	var shift := 0.0
+	if station > World.Route.CYCLE + 2200.0:
+		shift = World.Route.CYCLE
+	elif world.station_origin > 0.0 and station < 1500.0:
+		shift = -World.Route.CYCLE
+	if shift != 0.0:
+		station -= shift
+		world.station_origin += shift
+		for pool in [traffic, opposing_traffic, pursuit.units, [pursuit.barrier]]:
+			for car in pool:
+				if car.has("active") and not car.active:
+					continue
+				car.at -= shift
+				if car.has("old_at"):
+					car.old_at -= shift
+		pursuit.last_known.x -= shift
+		pursuit.search_zone -= Vector2.ONE * shift
+	world.stream_at(station)
+
+func _update_player_pose(dt: float) -> void:
+	_pose(player, station, lateral, heading_offset)
+	if vehicle_rig:
+		var road_heights: PackedFloat32Array = world.wheel_heights(station, lateral,
+				float(dynamics.profile["wheelbase"]), float(dynamics.profile["track_front"]))
+		vehicle_rig.update_from_physics(dt, dynamics, road_heights, impact, brake_input)
+		cockpit.update_steering(dynamics.steering_angle, dt)
+
+
+func _process(dt: float) -> void:
+	if not is_instance_valid(camera) or not camera.is_inside_tree():
+		return
+	if state == "menu":
+		_showcase(dt)
+	elif state == "intro":
+		_advance_intro(dt)
+	elif state == "running" or state == "finished":
+		_follow_camera(dt, false)
+	if world.endless and state == "running" and DisplayServer.get_name() != "headless":
+		performance_manager.observe_frame(dt, world.segment_pool.active_segments,
+			world.segment_pool.active_lamps, traffic_ai.live_count if traffic_enabled else 0)
+	if mobile_profile >= 0 and state in ["intro","running","finished"]:
+		var nearest := 85.0
+		var lamp_pose := Vector4.ZERO
+		if mobile_profile > 0:
+			for car: Dictionary in traffic:
+				var gap := float(car.at) - station
+				if gap > 0.0 and gap < nearest and car.mesh.visible:
+					nearest = gap
+					lamp_pose = world.tail_pose(car.mesh)
+		world.set_tail_reflections(player, brake_input, lamp_pose)
+	world.update_visuals(station, speed, state == "running", camera_mode == CAMERA_COCKPIT and not looking_back)
+	impact = move_toward(impact, 0.0, dt * 1.9)
+	_audio_frame(dt)
+
+
+func _reset_dynamics(initial_speed: float) -> void:
+	var point: Vector3 = world.point_at(station, lateral)
+	var tangent: Vector3 = world.tangent_at(station)
+	dynamics.reset(initial_speed, Vector2(point.x, point.z), atan2(tangent.z, tangent.x))
+	dynamics.assists_enabled = assists_enabled
+	road_speed = initial_speed
+	heading_offset = 0.0
+	lateral_speed = 0.0
+	_sync_dynamics()
+
+
+func _project_dynamics() -> void:
+	for _iteration in range(3):
+		var point: Vector3 = world.point_at(station)
+		var tangent: Vector3 = world.tangent_at(station)
+		var direction := Vector2(tangent.x, tangent.z).normalized()
+		var delta: Vector2 = dynamics.position - Vector2(point.x, point.z)
+		var step := delta.dot(direction) / maxf(0.3, Vector2(tangent.x, tangent.z).length())
+		station = clampf(station + step, 0.0, world.simulation_limit)
+		if absf(step) < 0.001:
+			break
+	var center: Vector3 = world.point_at(station)
+	var tangent: Vector3 = world.tangent_at(station)
+	var direction := Vector2(tangent.x, tangent.z).normalized()
+	var right := Vector2(-direction.y, direction.x)
+	lateral = (dynamics.position - Vector2(center.x, center.z)).dot(right)
+	heading_offset = wrapf(dynamics.yaw - direction.angle(), -PI, PI)
+	lateral_speed = dynamics.velocity.dot(right)
+	road_speed = dynamics.velocity.dot(direction)
+
+
+func _sync_dynamics() -> void:
+	speed = dynamics.velocity.length()
+	gear = dynamics.gear
+	engine_rpm = dynamics.engine_rpm
+	redline_rpm = dynamics.redline_rpm
+	shift_delay = dynamics.shift_remaining
+
+
+func _resolve_barriers() -> void:
+	var tangent: Vector3 = world.tangent_at(station)
+	var road_forward := Vector2(tangent.x, tangent.z).normalized()
+	var road_right := Vector2(-road_forward.y, road_forward.x)
+	var body_forward := Vector2.from_angle(dynamics.yaw)
+	var body_right := Vector2(-body_forward.y, body_forward.x)
+	var info: Dictionary = CAR_DATA[selected]
+	for side: float in [-1.0, 1.0]:
+		var contact := Vector2.ZERO
+		var support := -INF
+		for front: float in [-0.5, 0.5]:
+			for right: float in [-0.5, 0.5]:
+				var corner := body_forward * float(info["length"]) * front + body_right * float(info["width"]) * right
+				var distance := corner.dot(road_right) * side
+				if distance > support:
+					support = distance
+					contact = corner
+		var edge := 5.96 if side < 0.0 else 6.48
+		var penetration := lateral * side + support - edge
+		if penetration <= 0.0:
+			continue
+		rail_scrape = true
+		var normal: Vector2 = -road_right * side
+		dynamics.position += normal * (penetration + 0.002)
+		var approaching: float = dynamics.patch_velocity(contact).dot(normal)
+		if approaching < 0.0:
+			var impulse: float = -approaching * 1.06 / dynamics.effective_inverse_mass(contact, normal)
+			dynamics.apply_impulse(normal * impulse, contact)
+			var sliding: float = dynamics.patch_velocity(contact).dot(road_forward)
+			var friction := clampf(-sliding / dynamics.effective_inverse_mass(contact, road_forward), -impulse * 0.28, impulse * 0.28)
+			dynamics.apply_impulse(road_forward * friction, contact)
+			impact = maxf(impact, minf(0.75, impulse / float(dynamics.profile["mass"]) * 0.1))
+			if approaching < -4.8:
+				_run_crashed = true
+				if damage_delay <= 0.0 and (arcade_enabled or pursuit_enabled):
+					_register_run_contact()
+		_project_dynamics()
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		if state == "menu" and ui != null and (ui.lan_has_keyboard_focus() or ui.garage_shop.editing_text()):
+			return
+		if event.is_action("high_beams") and not event.echo and is_instance_valid(high_beams):
+			_keyboard_beams = event.pressed and state == "running"
+			_sync_beams()
+		elif DRIVE_KEYS.has(event.keycode) and not event.echo:
+			keyboard[DRIVE_KEYS[event.keycode]] = event.pressed and state == "running"
+			if event.keycode == KEY_S and state == "running":
+				_sync_brake_input()
+		elif not event.echo and state == "running":
+			if event.keycode == KEY_SPACE:
+				_keyboard_look_back = event.pressed
+				_set_look_back(_keyboard_look_back or touch.pressed("look_back"))
+			elif event.pressed:
+				match event.keycode:
+					KEY_C:
+						_next_camera()
+					KEY_T:
+						_toggle_indicator(GolfRearLamps.Indicator.LEFT)
+					KEY_Y:
+						_toggle_indicator(GolfRearLamps.Indicator.RIGHT)
+		# Block built-in GUI bindings too, including ui_accept on Space and Enter.
+		get_viewport().set_input_as_handled()
+		return
+	if state == "running" and using_touch and touch.input_event(event, simulate_touch):
+		get_viewport().set_input_as_handled()
+
+
+func _touch_action(action: String, down: bool) -> void:
+	match action:
+		"beams":
+			_sync_beams()
+		"reverse":
+			_sync_brake_input()
+		"look_back":
+			_set_look_back(_keyboard_look_back or down)
+		"camera":
+			_next_camera()
+		"signal_left":
+			_toggle_indicator(GolfRearLamps.Indicator.LEFT)
+		"signal_right":
+			_toggle_indicator(GolfRearLamps.Indicator.RIGHT)
+		"pause":
+			_pause()
+
+
+func _sync_beams() -> void:
+	if not is_instance_valid(high_beams):
+		return
+	var active := state == "running" and (_keyboard_beams or touch.pressed("beams"))
+	var flash_started := active and not high_beams.enabled
+	high_beams.set_enabled(active)
+	if flash_started and traffic_enabled and not _lan_driving and absf(heading_offset) < deg_to_rad(28.0):
+		_observe_traffic()
+		traffic_ai.request_yield(elapsed)
+	_publish_lan_lights()
+
+
+func _sync_brake_input() -> void:
+	var forward_speed: float = dynamics.velocity.dot(Vector2.from_angle(dynamics.yaw))
+	brake_input = _control("brake") or (_control("reverse") and forward_speed > 0.30)
+	_apply_brake_lamps(brake_input)
+	_publish_lan_lights()
+
+
+func _control(action: String) -> bool:
+	return bool(keyboard.get(action, false)) or bool(held.get(action, false)) or (using_touch and touch.pressed(action))
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if progression == null or _settle_progression() == OK:
+			_close_game()
+		elif state == "running" or state == "intro":
+			_pause()
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		if (state == "running" or state == "intro") and not smoke and capture_path.is_empty():
+			_pause()
+
+
+func _pose(object: Node3D, at: float, offset: float, yaw: float = 0.0) -> void:
+	var forward: Vector3 = world.tangent_at(at).normalized()
+	var right := Vector3.UP.cross(forward).normalized()
+	var up := forward.cross(right).normalized()
+	var frame := Basis(right, up, forward).rotated(up, -yaw)
+	object.transform = Transform3D(frame, world.point_at(at, offset))
+
+
+func _select_car(index: int) -> void:
+	if driver_models.size() != CAR_DATA.size():
+		return
+	var next := posmod(index, CAR_DATA.size())
+	var scene := _driver_scene(next)
+	if scene == null:
+		return
+	selected = next
+	if is_instance_valid(player_model):
+		chassis.remove_child(player_model)
+		player_model.queue_free()
+	player_model = scene.instantiate() as Node3D
+	chassis.add_child(player_model)
+	var info: Dictionary = CAR_DATA[selected]
+	_configure_dynamics()
+	vehicle_rig = VehicleVisuals.new(player_model, info)
+	arcade_feel = ArcadeFeel.new()
+	vehicle_rig._body.add_child(arcade_feel)
+	arcade_feel.position = -VehicleVisuals.BODY_PIVOT
+	arcade_feel.build(info)
+	player_signals = TrafficLights.new()
+	player_signals.name = "PlayerSignals"
+	vehicle_rig._body.add_child(player_signals)
+	player_signals.position = -VehicleVisuals.BODY_PIVOT
+	player_signals.build(player_model, info, PackedStringArray(SIGNAL_LENSES.get(info.code, [])))
+	set_indicator(GolfRearLamps.Indicator.OFF)
+	ui.show_golf_lights(vehicle_rig._golf_rear_lamps != null)
+	cockpit = Cockpit.new(player_model, vehicle_rig._body, info)
+	cockpit.set_mirror_environment(world.get_world_3d().environment)
+	var front_optics: Array[StandardMaterial3D] = []
+	if info["code"] == "GOLF_R":
+		front_optics = RenderQuality.golf_headlights(player_model)
+		preload("res://golf_front_lamps.gd").bind_player_signals(player_model, player_signals)
+	elif info.code == "A45S" or info.get("fleet", false):
+		front_optics = vehicle_rig._amg_front_optics
+	high_beams = HighBeams.new()
+	vehicle_rig._body.add_child(high_beams)
+	high_beams.position = -VehicleVisuals.BODY_PIVOT
+	high_beams.build(float(info["width"]), float(info["length"]), front_optics, bool(info.get("halogen", false)))
+	low_beams = LowBeams.new()
+	vehicle_rig._body.add_child(low_beams)
+	low_beams.position = -VehicleVisuals.BODY_PIVOT
+	low_beams.build(float(info["width"]), float(info["length"]), bool(info.get("halogen", false)))
+	_sync_headlight_quality()
+	if lobby_background:
+		lobby_background.set_vehicle(scene, info)
+	redline_rpm = dynamics.redline_rpm
+	selection.text = "%s  /  %s\n%s" % [info["title"], info.get("display_code", info["code"]), info["tag"]]
+	for i in range(car_choices.size()):
+		car_choices[i].set_pressed_no_signal(i == selected)
+	_refresh_record()
+	_apply_paint(clampi(int(record.get_value("paint", info["code"], 0)), 0, PAINTS.size() - 1))
+	_apply_accessories()
+	ui.lobby.refresh()
+
+
+func _driver_scene(index: int) -> PackedScene:
+	var cached := driver_models[index]
+	return cached if cached else load(CAR_DATA[index].asset) as PackedScene
+
+
+func _toggle_indicator(mode: GolfRearLamps.Indicator) -> void:
+	set_indicator(GolfRearLamps.Indicator.OFF if indicator_mode == mode else mode)
+
+
+func set_indicator(mode: GolfRearLamps.Indicator) -> void:
+	indicator_mode = mode
+	_indicator_clock = 0.0
+	if vehicle_rig._golf_rear_lamps:
+		vehicle_rig._golf_rear_lamps.set_indicator(mode)
+	_update_player_signals()
+	_publish_lan_lights()
+
+
+func _update_player_signals() -> void:
+	var lamps: GolfRearLamps = vehicle_rig._golf_rear_lamps
+	var lit := (lamps._indicator_clock if lamps else _indicator_clock) < GolfRearLamps.LIT_TIME
+	var left := lit and (indicator_mode == GolfRearLamps.Indicator.LEFT or indicator_mode == GolfRearLamps.Indicator.HAZARDS)
+	var right := lit and (indicator_mode == GolfRearLamps.Indicator.RIGHT or indicator_mode == GolfRearLamps.Indicator.HAZARDS)
+	player_signals.set_signals(left, right)
+	ui.set_signal_indicators(left, right)
+
+
+func _choose_paint(index: int) -> void:
+	if not is_instance_valid(player_model):
+		return
+	record.set_value("paint", CAR_DATA[selected]["code"], index)
+	if not smoke and capture_path.is_empty():
+		_save_preferences()
+	_apply_paint(index)
+
+
+func _apply_paint(index: int) -> void:
+	var material_name: String = CAR_DATA[selected]["paint"]
+	var color: Variant = PAINTS[index]["color"] if index > 0 else null
+	if index == 0 and CAR_DATA[selected]["code"] == "BNR34":
+		color = Color("#183f93")
+	CarPaint.apply(player_model, material_name, color, mobile_profile >= 0)
+	if lobby_background:
+		lobby_background.set_paint(lobby_background.SHOWROOM_PAINT if index == 0 else color, material_name, mobile_profile >= 0)
+	for i in range(paints.size()):
+		paints[i].set_pressed_no_signal(i == index)
+
+
+func _apply_accessories() -> void:
+	if not is_instance_valid(player_model) or not is_instance_valid(lobby_background):
+		return
+	var info: Dictionary = CAR_DATA[selected]
+	var setup := tuning.loadout(info.code)
+	var refit_cockpit: bool = info.get("fleet", false) and cockpit._inside
+	if refit_cockpit:
+		cockpit.set_active(false)
+	GarageVisuals.apply(vehicle_rig, info, setup, mobile_profile)
+	GarageVisuals.apply(lobby_background.rig, info, setup, mobile_profile)
+	for window in cockpit._windows:
+		window.outside = window.mesh.get_active_material(window.surface)
+	if refit_cockpit:
+		cockpit.set_active(true)
+
+
+func equip_part(part: String, level: int) -> Error:
+	if state != "menu":
+		return ERR_UNAVAILABLE
+	var error := tuning.equip(CAR_DATA[selected].code, part, level, progression, _write_save)
+	if error == OK:
+		_apply_accessories()
+		ui.lobby.refresh()
+	return error
+
+
+func change_plate(value: String) -> Error:
+	if state != "menu":
+		return ERR_UNAVAILABLE
+	var error := tuning.set_plate(CAR_DATA[selected].code, value, progression, _write_save)
+	if error == OK:
+		_apply_accessories()
+	return error
+
+
+func _record_key() -> String:
+	var key := str(CAR_DATA[selected]["code"]) + ("_traffic" if traffic_enabled else "_clear")
+	return key + ("_arcade" if arcade_enabled else "") + ("_pursuit" if pursuit_enabled else "")
+
+
+func set_solo_route(infinite: bool) -> void:
+	endless_selected = infinite
+	record.set_value("settings", "endless_selected", infinite)
+	_refresh_record()
+	_save_preferences()
+
+
+func _refresh_record() -> void:
+	if endless_selected:
+		record_label.text = "SOLO   ·   SANS ARRIVÉE"
+		return
+	var best := float(record.get_value("times", _record_key(), 0))
+	record_label.text = "RECORD   " + (_time(best) if best > 0 else "—")
+
+
+func set_arcade_enabled(enabled: bool) -> void:
+	arcade_enabled = enabled
+	record.set_value("settings", "arcade", enabled)
+	_refresh_record()
+	_save_preferences()
+
+
+func set_pursuit_enabled(enabled: bool) -> void:
+	pursuit_enabled = enabled
+	record.set_value("settings", "pursuit", enabled)
+	_refresh_record()
+	_save_preferences()
+
+
+func _configure_dynamics() -> void:
+	dynamics = _new_vehicle_dynamics(str(CAR_DATA[selected].code), world.endless and not _lan_driving)
+	dynamics.handling_assist_enabled = false
+	dynamics.high_speed_rotational_drag = 1.4
+
+
+func _new_vehicle_dynamics(code: String, player_tuned: bool = false) -> RefCounted:
+	var settings := VehiclePhysics.profile_for(code)
+	if player_tuned:
+		tuning.apply_performance(code, settings)
+	var body := ArcadeVehicle.new(settings) if arcade_enabled else VehiclePhysics.new(settings)
+	body.assists_enabled = assists_enabled
+	return body
+
+
+func set_camera_preference(index: int) -> void:
+	camera_preference = clampi(index, 0, CAMERA_COUNT - 1)
+	record.set_value("settings", "camera", camera_preference)
+	_save_preferences()
+
+
+func set_graphics_fluid(on: bool) -> void:
+	set_graphics_preset(0 if on else 2)
+
+
+func set_graphics_preset(index: int) -> void:
+	graphics_options.merge(RenderQuality.preset(index), true)
+	_apply_graphics_profile()
+	_save_graphics()
+
+
+func set_graphics_option(key: String, index: int) -> void:
+	if not RenderQuality.OPTIONS.has(key) or index < 0 or index >= RenderQuality.OPTIONS[key].size():
+		return
+	graphics_options[key] = index
+	if RenderQuality.DEFAULT_DISPLAY.has(key):
+		RenderQuality.apply_display(get_window(), _active_graphics())
+	else:
+		_apply_graphics_profile()
+	_save_graphics()
+
+
+func _save_graphics() -> void:
+	record.set_value("settings", "graphics_schema", RenderQuality.GRAPHICS_SCHEMA)
+	for key in graphics_options:
+		record.set_value("graphics", key, graphics_options[key])
+	ui.graphics_menu.refresh()
+	_save_preferences()
+
+
+func _active_graphics() -> Dictionary:
+	return RenderQuality.mobile_options(mobile_profile, graphics_options)
+
+
+func set_mobile_profile(profile: int) -> void:
+	if profile < -1 or profile >= RenderQuality.MOBILE_NAMES.size() or (profile < 0 and RenderQuality.is_mobile_profile()):
+		return
+	mobile_profile = profile
+	record.set_value("mobile_graphics", "profile", profile)
+	RenderQuality.apply_display(get_window(), _active_graphics())
+	_apply_graphics_profile()
+	_configure_traffic_rendering()
+	if is_instance_valid(player_model):
+		_apply_paint(clampi(int(record.get_value("paint", CAR_DATA[selected].code, 0)),0,PAINTS.size()-1))
+	_apply_accessories()
+	if world.endless:
+		_apply_endless_budgets()
+		world.stream_at(station)
+	ui.graphics_menu.refresh()
+	_save_preferences()
+
+
+func set_touch_settings(simulate: bool, size_factor: float, opacity: float) -> void:
+	simulate_touch = simulate
+	touch_scale = clampf(size_factor, 0.75, 1.25)
+	touch_opacity = clampf(opacity, 0.35, 1.0)
+	using_touch = OS.has_feature("mobile") or simulate_touch
+	touch.clear()
+	touch.set_options(touch_scale, touch_opacity)
+	touch.visible = using_touch and state == "running"
+	ui.live_hud.set_touch_mode(using_touch)
+	if state == "running":
+		_sync_beams()
+		_sync_brake_input()
+		_set_look_back(_keyboard_look_back)
+	record.set_value("touch", "simulate", simulate_touch)
+	record.set_value("touch", "size", touch_scale)
+	record.set_value("touch", "opacity", touch_opacity)
+	_save_preferences()
+
+
+func _apply_graphics_profile() -> void:
+	var options := _active_graphics()
+	RenderQuality.apply_viewport(get_viewport(), options)
+	lobby_background.apply_graphics_profile(options)
+	world.apply_night_profile(options)
+	camera.far = RenderQuality.MOBILE_FAR[mobile_profile] if mobile_profile >= 0 else RenderQuality.RACE_FAR_PC
+	_sync_headlight_quality()
+	if player.has_node("WheelFill"):
+		player.get_node("WheelFill").visible = mobile_profile < 0
+	if cockpit:
+		cockpit.update_mirror(false)
+		if mobile_profile < 0:
+			cockpit.set_mirror_environment(world.get_world_3d().environment)
+	world.apply_visual_options(options)
+
+
+func _sync_headlight_quality() -> void:
+	if vehicle_rig and vehicle_rig._golf_rear_lamps:
+		vehicle_rig._golf_rear_lamps.set_pc_spill(world._pc_ultra)
+	if is_instance_valid(low_beams):
+		low_beams.configure_pc_rear(world._pc_ultra,vehicle_rig._golf_rear_lamps != null)
+		low_beams.update_pc_rear(brake_input, dynamics.reverse_engaged)
+		low_beams.set_detailed(mobile_profile < 0 and graphics_options["high_end"] == 2 and graphics_options["shadows"] > 0
+			and RenderingServer.get_current_rendering_method() == "forward_plus")
+
+
+func _configure_traffic_rendering() -> void:
+	for pool in [traffic, opposing_traffic]:
+		for car: Dictionary in pool:
+			for node in car.mesh.find_children("*", "GeometryInstance3D", true, false):
+				var geometry := node as GeometryInstance3D
+				if not geometry.has_meta("pc_geometry"):
+					geometry.set_meta("pc_geometry", [geometry.cast_shadow, geometry.visibility_range_end,
+						geometry.visibility_range_end_margin, geometry.lod_bias])
+				var original: Array = geometry.get_meta("pc_geometry")
+				geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if mobile_profile >= 0 else original[0]
+				geometry.visibility_range_end = [330.0, 410.0, 490.0][mobile_profile] if mobile_profile >= 0 else original[1]
+				geometry.visibility_range_end_margin = 30.0 if mobile_profile >= 0 else original[2]
+				geometry.lod_bias = 0.65 if mobile_profile >= 0 else original[3]
+
+
+func set_sound_enabled(on: bool) -> void:
+	sound_enabled = on
+	record.set_value("settings", "sound", on)
+	_save_preferences()
+
+
+func set_assists_enabled(on: bool) -> void:
+	assists_enabled = on
+	if dynamics:
+		dynamics.assists_enabled = on
+	for pool in [traffic, opposing_traffic, pursuit.units]:
+		for car in pool:
+			if car.has("dynamics"):
+				car.dynamics.assists_enabled = on
+	record.set_value("settings", "assists", on)
+	_save_preferences()
+
+
+func _save_preferences() -> void:
+	var error := _write_save(record)
+	if error != OK:
+		_show_save_status("Préférences non enregistrées · " + error_string(error))
+	elif progression.last_error == OK:
+		_show_save_status("")
+
+
+func _write_save(snapshot: ConfigFile) -> Error:
+	if smoke or not capture_path.is_empty():
+		return OK
+	if _save_load_error != OK and FileAccess.file_exists(SAVE_PATH):
+		return _save_load_error
+	# Write beside the live file, then replace it only after a successful write.
+	var pending := SAVE_PATH + ".pending"
+	var error := snapshot.save(pending)
+	if error != OK:
+		return error
+	error = DirAccess.rename_absolute(ProjectSettings.globalize_path(pending), ProjectSettings.globalize_path(SAVE_PATH))
+	if error == OK:
+		_save_load_error = OK
+	return error
+
+
+func _show_save_status(message: String) -> void:
+	if not message.is_empty():
+		push_warning(message)
+	ui.save_status.text = message
+	ui.save_status.visible = not message.is_empty()
+
+
+func _write_run_save(snapshot: ConfigFile) -> Error:
+	for section in _finish_records:
+		var entry: Array = _finish_records[section]
+		snapshot.set_value(section, entry[0], entry[1])
+	var error := _write_save(snapshot)
+	if error == OK:
+		for section in _finish_records:
+			var entry: Array = _finish_records[section]
+			record.set_value(section, entry[0], entry[1])
+		_finish_records.clear()
+	return error
+
+
+func _settle_progression() -> Error:
+	if progression == null or not progression.is_active():
+		return OK
+	var reward: int = progression.settle(_write_run_save)
+	var error: Error = progression.last_error
+	if error != OK:
+		_show_save_status("Récompenses en attente · écriture impossible. Libère l’accès à la sauvegarde puis réessaie. (%s)" % error_string(error))
+		return error
+	last_run_reward = reward
+	if _save_load_error == OK:
+		_show_save_status("")
+	return OK
+
+
+func _show_menu() -> void:
+	if driver_models.size() != CAR_DATA.size():
+		return
+	if _lan_driving:
+		_leave_lan()
+		return
+	if _settle_progression() != OK:
+		return
+	if ui.photo.visible:
+		ui.photo.close()
+	_set_look_back(false)
+	state = "menu"
+	world.select_route(false)
+	_reset_rival_kit()
+	rival.reset(0)
+	traffic_ai.adaptive = false
+	brain_memory = null
+	route_brain = null
+	difficulty_brain = null
+	pursuit.reset()
+	ui.intro_overlay.hide()
+	if driving_effects:
+		driving_effects.reset()
+		driving_effects.hide()
+	for car in opposing_traffic:
+		car.mesh.hide()
+	station = clampf(world.bridge_start + 95, 0, world.route_length - 15)
+	lateral = -LANE
+	speed = 0.0
+	chassis.rotation = Vector3.ZERO
+	if vehicle_rig:
+		vehicle_rig.reset_motion()
+		set_indicator(GolfRearLamps.Indicator.OFF)
+		cockpit.set_active(false)
+		cockpit.reset()
+	player.visible = true
+	_pose(player, station, lateral)
+	for car in traffic:
+		car.mesh.visible = false
+	_refresh_record()
+	ui.lobby.refresh()
+	menu.show()
+	hud.hide()
+	touch.hide()
+	modal.hide()
+	_showcase(0.0)
+	world.hide()
+	player.hide()
+	lobby_background.set_active(true)
+
+
+func _showcase(dt: float) -> void:
+	if lobby_background:
+		return
+	var forward: Vector3 = world.tangent_at(station)
+	var right := forward.cross(Vector3.UP).normalized()
+	var base := player.position
+	var slide := sin(Time.get_ticks_msec() * 0.00025) * 0.22
+	var destination := base - forward * (4.7 + slide) + right * 3.2 + Vector3.UP * 1.68
+	var look := base + forward * 0.90 - right * 5.3 + Vector3.UP * 0.85
+	camera.position = destination if dt == 0 else camera.position.lerp(destination, 1.0 - exp(-4.5 * dt))
+	camera.look_at(look)
+	camera.fov = 52.0
+
+
+func _apply_endless_budgets() -> void:
+	performance_manager.reset(mobile_profile >= 0, mobile_profile)
+	if difficulty_brain:
+		difficulty_brain.traffic_cap = RenderQuality.MOBILE_TRAFFIC[mobile_profile] if mobile_profile >= 0 else DifficultyBrain.MAX_TRAFFIC
+
+
+func _start_from_menu() -> void:
+	if lan and lan.is_active():
+		_leave_lan()
+	_start(true)
+
+
+func _start(with_intro: bool = false) -> void:
+	if driver_models.size() != CAR_DATA.size():
+		return
+	if _settle_progression() != OK:
+		return
+	var use_brain := endless_selected and not _lan_driving
+	traffic_ai.adaptive = use_brain
+	traffic_ai.far_interval = traffic_ai.CONTROL_STEPS[2]
+	if use_brain:
+		var session_seed := _route_rng.randi()
+		brain_memory = MemorySystem.new()
+		route_brain = RouteBrain.new()
+		route_brain.memory = brain_memory
+		route_brain.reset(session_seed)
+		rival.reset(session_seed ^ 57119)
+		difficulty_brain = DifficultyBrain.new()
+		_apply_endless_budgets()
+		world.select_route(true, session_seed, route_brain.choose, performance_manager)
+	elif _lan_driving and lan.endless:
+		brain_memory = null
+		route_brain = null
+		difficulty_brain = null
+		performance_manager.reset(mobile_profile >= 0, mobile_profile)
+		world.select_route(true, lan.route_seed, Callable(), performance_manager)
+	else:
+		world.select_route(false)
+		brain_memory = null
+		route_brain = null
+		difficulty_brain = null
+	run_distance_m = 0.0
+	slalom_count = 0
+	last_run_reward = 0
+	if not _lan_driving:
+		progression.begin_run(str(CAR_DATA[selected].code))
+	traffic_enabled = traffic_option.button_pressed and not _lan_driving
+	if not smoke and capture_path.is_empty():
+		record.set_value("garage", "car", selected)
+		record.set_value("garage", "car_code", CAR_DATA[selected]["code"])
+		_save_preferences()
+	rng.seed = 78019
+	_traffic_profiles.seed = 31337
+	traffic_ai.reset_reactions(66371)
+	_configure_dynamics()
+	for pool in [traffic, opposing_traffic, pursuit.units]:
+		for car in pool:
+			car.dynamics = _new_vehicle_dynamics(car.code)
+			car.dynamics.lateral_grip_scale = NpcDriver.LATERAL_GRIP
+			car.arcade = arcade_enabled
+			car.lane_width = LANE
+			car.physics_spawned = false
+	score.reset()
+	pursuit.reset()
+	arcade_feel.reset()
+	_reset_rival_kit()
+	for car in traffic:
+		car.erase("rival")
+		car.erase("civil_bias")
+	if is_instance_valid(engine_audio):
+		engine_audio.reset_run()
+	state = "running"
+	lobby_background.set_active(false)
+	world.show()
+	player.show()
+	camera.make_current()
+	station = lan.spawn_station if _lan_driving else 8.0
+	if _lan_driving and world.endless:
+		var cycle := World.Route.CYCLE
+		world.station_origin = maxf(0.0, floorf((station - 1800.0) / cycle) * cycle)
+		station -= world.station_origin
+		world.stream_at(station)
+	elif _lan_driving:
+		station = minf(station, world.route_length - 1.0)
+	lateral = 0.0 if _lan_driving and not multiplayer.is_server() else -LANE
+	_weave_lane = roundi(lateral / LANE)
+	_weave_direction = 0
+	_weave_time = -INF
+	lateral_speed = 0.0
+	heading_offset = 0.0
+	chassis.rotation = Vector3.ZERO
+	if vehicle_rig:
+		vehicle_rig.reset_motion()
+		set_indicator(GolfRearLamps.Indicator.OFF)
+		cockpit.reset()
+	_reset_dynamics(0.0 if _lan_driving else (INTRO_SPEED if with_intro else 27.0))
+	ui.live_hud.reset_run()
+	elapsed = 0.0
+	penalty = 0.0
+	passed = 0
+	damage_delay = 0.0
+	impact = 0.0
+	camera_roll = 0.0
+	driving_effects.reset()
+	driving_effects.show()
+	camera_mode = camera_preference
+	_reset_held()
+	_reset_traffic()
+	_reset_opposing_traffic()
+	_pose(player, station, lateral)
+	menu.hide()
+	modal.hide()
+	if _hud_fade != null and _hud_fade.is_valid():
+		_hud_fade.kill()
+	hud.modulate.a = 1.0
+	ui.intro_overlay.hide()
+	_follow_camera(0, true)
+	_update_hud()
+	if with_intro:
+		state = "intro"
+		_intro_time = 0.0
+		hud.hide()
+		touch.hide()
+		ui.intro_overlay.show()
+		_advance_intro(0.0)
+	else:
+		hud.show()
+		touch.visible = using_touch
+
+
+func _advance_intro(dt: float) -> void:
+	var step := minf(dt, INTRO_DURATION - _intro_time)
+	_intro_time += step
+	station += INTRO_SPEED * step
+	var point: Vector3 = world.point_at(station, lateral)
+	var forward: Vector3 = world.tangent_at(station)
+	var heading := Vector2(forward.x, forward.z).normalized()
+	# Keep the physical state in sync so the player takes over at the same speed and position.
+	dynamics.position = Vector2(point.x, point.z)
+	dynamics.velocity = heading * INTRO_SPEED
+	dynamics.yaw = heading.angle()
+	dynamics.road_heading = dynamics.yaw
+	road_speed = INTRO_SPEED
+	for i in range(dynamics.wheel_angles.size()):
+		dynamics.wheel_angles[i] = fposmod(dynamics.wheel_angles[i] + dynamics.wheel_omega[i] * step, TAU)
+	_update_player_pose(step)
+	var phase := _intro_time / INTRO_DURATION
+	var inside := camera_mode == CAMERA_COCKPIT
+	if not inside or phase >= 0.81:
+		_follow_camera(0.0, true)
+	if inside and phase >= 0.81:
+		ui.update_intro(phase, 1.0 - smoothstep(0.81, 0.98, phase))
+		if _intro_time >= INTRO_DURATION:
+			_finish_intro()
+		return
+	if inside:
+		cockpit.set_active(false)
+		camera.near = 0.12
+	var chase := camera.transform
+	var chase_fov := camera.fov
+	var sweep := smoothstep(0.0, 1.0, phase)
+	var settle := 0.0 if inside else smoothstep(0.70, 1.0, phase)
+	var right := forward.cross(Vector3.UP).normalized()
+	var angle := lerpf(0.68, PI - 0.16, sweep)
+	if camera_mode == 1:
+		# Approach the hood from the front so the camera clears the roof.
+		angle = lerpf(2.42, 0.37, sweep)
+	if mobile_profile >= 0:
+		angle = lerpf(PI + 0.34, PI + 0.10, sweep)
+	var radius := 5.0 + sin(PI * sweep) * 0.45
+	if camera_mode == 2:
+		radius += smoothstep(0.50, 1.0, phase) * 2.0
+	var shot_position := player.position + (forward * cos(angle) + right * sin(angle)) * radius
+	shot_position += Vector3.UP * lerpf(1.42 if mobile_profile >= 0 else 1.20, 1.72, sweep)
+	var target := player.position + Vector3.UP * 0.72
+	if mobile_profile >= 0:
+		target -= right * 1.12 * (1.0 - settle)
+	var orbit := Transform3D(Basis.looking_at(target - shot_position, Vector3.UP), shot_position)
+	camera.transform = orbit.interpolate_with(chase, settle)
+	camera.fov = lerpf(51.0, chase_fov, settle)
+	ui.update_intro(phase, smoothstep(0.69, 0.81, phase) if inside else 0.0)
+	if _intro_time >= INTRO_DURATION:
+		_finish_intro()
+
+
+func _finish_intro() -> void:
+	if state != "intro":
+		return
+	_follow_camera(0.0, true)
+	state = "running"
+	_update_hud()
+	ui.intro_overlay.hide()
+	hud.modulate.a = 0.0
+	hud.show()
+	touch.visible = using_touch
+	_hud_fade = create_tween()
+	_hud_fade.tween_property(hud, "modulate:a", 1.0, 0.24)
+
+
+func _follow_camera(dt: float, snap: bool) -> void:
+	var inside := camera_mode == CAMERA_COCKPIT and not looking_back
+	speed_feel.advance(speed, dynamics.longitudinal_acceleration, dt, snap)
+	var fov_shift := speed_feel.fov_offset(camera_mode)
+	cockpit.set_active(inside)
+	if looking_back:
+		var base := player.global_position
+		var forward := player.global_basis.z.normalized()
+		camera.near = 0.12
+		camera.fov = 66.0
+		camera.global_position = base + forward * 5.4 + Vector3.UP * 1.90
+		camera.look_at(base - forward * 7.0 + Vector3.UP * 0.62)
+		return
+	if inside:
+		cockpit.pose_steering(1.0 if snap else Engine.get_physics_interpolation_fraction())
+		cockpit.place_camera(camera, speed)
+		camera.fov += fov_shift + arcade_feel.camera_kick * 0.45
+		_apply_speed_vibration()
+		cockpit.update_instruments(dt, speed, engine_rpm, gear, _route_progress(), _section_name(), world.endless, run_distance_m, dynamics.reverse_engaged)
+		cockpit.update_mirror(mobile_profile < 0 and graphics_options["shadows"] == 2)
+		_camera_anchor = player.position
+		return
+	var car_info: Dictionary = CAR_DATA[selected]
+	if camera_mode == 1 and car_info.has("bonnet"):
+		var anchor: Vector3 = player.to_global(car_info.bonnet)
+		var direction := player.global_basis.z.normalized()
+		camera.near = 0.06
+		camera.global_position = anchor
+		camera.look_at(anchor + direction * 15.0 - Vector3.UP * 0.53)
+		camera.fov = float(car_info.bonnet_fov) + fov_shift
+		_camera_anchor = player.position
+		_apply_speed_vibration()
+		return
+	camera.near = 0.12
+	var forward: Vector3 = world.tangent_at(station)
+	var right := forward.cross(Vector3.UP).normalized()
+	var behind := 4.25 + speed * 0.007 + maxf(dynamics.longitudinal_acceleration, 0.0) * 0.018
+	var height := 1.55 + speed * 0.003
+	var fov := 56.0 + minf(speed * 0.087, 3.0)
+	var look_height := 0.78
+	if camera_mode == 1:
+		behind = -1.30
+		height = 1.50
+		fov = 67.0 + minf(speed * 0.045, 2.0)
+		look_height = 1.10
+	elif camera_mode == 2:
+		behind = 8.0
+		height = 3.18
+		fov = 62.0 + minf(speed * 0.085, 3.0)
+		look_height = 0.88
+	var heading := forward.rotated(Vector3.UP, -heading_offset * (1.0 if camera_mode == 1 else 0.45))
+	var base := player.position
+	# Carry the camera with chassis translation before damping its relative offset.
+	# Otherwise position smoothing adds speed/response meters of unwanted distance.
+	if not snap:
+		var movement := base - _camera_anchor
+		camera.position += movement
+		camera_target += movement
+	_camera_anchor = base
+	var clock := Time.get_ticks_msec() * 0.001
+	var spring_lift := float(vehicle_rig._heave) * 0.32 if vehicle_rig else 0.0
+	var vibration := sin(station * 2.3) * minf(speed * 0.00012, 0.007) + sin(clock * 42.0) * impact * 0.045 + spring_lift
+	var desired := base - heading * behind + Vector3.UP * (height + vibration)
+	var ahead := minf(station + 15.0 + speed * 0.18, world.simulation_limit)
+	var target: Vector3 = world.point_at(ahead, lateral * 0.94) + Vector3.UP * look_height + right * lateral_speed * 0.10
+	if camera_mode == 1 or ahead - station < 4.0:
+		target = base + heading * 12.0 + Vector3.UP * look_height
+	var blend := 1.0 if snap else 1.0 - exp(-(27.0 if camera_mode == 1 else 15.0) * dt)
+	camera.position = camera.position.lerp(desired, blend)
+	camera_target = camera_target.lerp(target, blend)
+	if camera.position.distance_squared_to(camera_target) > 0.001:
+		camera.look_at(camera_target)
+		var roll_target := -clampf(float(dynamics.lateral_acceleration) / 9.81, -1.0, 1.0) * (0.006 if camera_mode == 1 else 0.009)
+		camera_roll = roll_target if snap else lerpf(camera_roll, roll_target, 1.0 - exp(-dt * 9.0))
+		camera.rotate_object_local(Vector3.FORWARD, camera_roll + sin(clock * 34.0) * impact * 0.006)
+	camera.fov = fov + fov_shift + arcade_feel.camera_kick * 0.85
+	_apply_speed_vibration()
+
+
+func _apply_speed_vibration() -> void:
+	var local_angles := speed_feel.shake_angles(camera_mode, station)
+	camera.basis *= Basis.from_euler(local_angles)
+
+
+func _next_camera() -> void:
+	camera_mode = (camera_mode + 1) % CAMERA_COUNT
+	set_camera_preference(camera_mode)
+	_follow_camera(0, true)
+
+
+func _set_look_back(active: bool) -> void:
+	if looking_back == active:
+		return
+	looking_back = active
+	_follow_camera(0.0, true)
+	ui.refresh_gauges()
+
+
+func _build_traffic() -> void:
+	for i in range(23):
+		var model_index := i % traffic_models.size()
+		var vehicle := traffic_models[model_index].instantiate() as Node3D
+		_tint_traffic(vehicle, i)
+		_add_contact_shadow(vehicle)
+		vehicle.name = "Trafic%02d" % i
+		add_child(vehicle)
+		traffic.append({
+			"mesh": vehicle, "slot": i, "at": 0.0, "lane": 0, "x": 0.0, "speed": 0.0,
+			"code": CAR_DATA[model_index].code,
+			"wheels": TrafficWheels.new(vehicle),
+			"base_speed": 0.0, "width": float(CAR_DATA[model_index]["width"]),
+			"length": float(CAR_DATA[model_index]["length"]), "passed": false,
+			"next_change": 0.0, "lamps": _traffic_lamps(vehicle, model_index)
+		})
+
+
+func _traffic_lamps(vehicle: Node3D, index: int) -> Node3D:
+	var lamps := preload("res://traffic_lights.gd").new()
+	vehicle.add_child(lamps)
+	lamps.build(vehicle, CAR_DATA[index])
+	return lamps
+
+
+func _build_pursuit() -> void:
+	var blue := _pursuit_material(Color("#3888ff"), 1.0, 4.8)
+	var red := _pursuit_material(Color("#ff243e"), 1.0, 4.8)
+	var amber := _pursuit_material(Color("#ff853a"), 1.0, 4.0)
+	var steel := _pursuit_material(Color("#263545"), 0.76, 0.0)
+	var white := _pursuit_material(Color("#e0e7f2"), 0.55, 0.0)
+	for slot in range(Pursuit.POOL_SIZE):
+		var mesh := traffic_models[0].instantiate() as Node3D
+		mesh.name = "Patrol%d" % slot
+		_tint_traffic(mesh, 4 if slot < 2 else 0)
+		add_child(mesh)
+		var marked := slot < 2
+		var beacon_height := 1.51 if marked else 0.96
+		var beacon_z := 0.04 if marked else 0.46
+		var beacon_width := 0.29 if marked else 0.16
+		if marked:
+			_pursuit_box(mesh, Vector3(0, 1.48, 0.04), Vector3(0.67, 0.04, 0.17), steel)
+		var left := _pursuit_box(mesh, Vector3(-beacon_width * 0.52, beacon_height, beacon_z), Vector3(beacon_width, 0.05, 0.13), blue)
+		var right := _pursuit_box(mesh, Vector3(beacon_width * 0.52, beacon_height, beacon_z), Vector3(beacon_width, 0.05, 0.13), red)
+		pursuit.units.append(_pursuit_entry(mesh, slot, Pursuit.LENGTH, Pursuit.WIDTH, [left, right]))
+		var glow := OmniLight3D.new()
+		glow.name = "Éclairage de gyrophare"
+		glow.position = Vector3(0.0, beacon_height + 0.14, beacon_z)
+		glow.omni_range = 9.0
+		glow.omni_attenuation = 1.28
+		glow.light_specular = 1.0
+		glow.light_volumetric_fog_energy = 0.20
+		mesh.add_child(glow)
+		pursuit.units.back().beacon_glow = glow
+		pursuit.units.back().code = "GOLF_R"
+		pursuit.units.back().wheels = TrafficWheels.new(mesh)
+		pursuit.units.back().lamps = _traffic_lamps(mesh, 0)
+	var barrier := Node3D.new()
+	barrier.name = "LaneBarrier"
+	add_child(barrier)
+	_pursuit_box(barrier, Vector3(0, 0.65, 0), Vector3(2.56, 0.30, 0.21), steel)
+	for index in range(-2, 3):
+		var stripe := _pursuit_box(barrier, Vector3(index * 0.44, 0.65, -0.112), Vector3(0.22, 0.28, 0.03), white)
+		stripe.rotation.z = -0.36
+	for x in [-1.02, 1.02]:
+		_pursuit_box(barrier, Vector3(x, 0.34, 0), Vector3(0.11, 0.68, 0.15), steel)
+		_pursuit_box(barrier, Vector3(x, 0.06, 0), Vector3(0.29, 0.12, 0.69), steel)
+	var marker := _pursuit_box(barrier, Vector3(0, 0.88, 0), Vector3(0.17, 0.11, 0.17), amber)
+	pursuit.barrier = _pursuit_entry(barrier, Pursuit.POOL_SIZE, 0.75, 2.56, [marker])
+	pursuit.reset()
+
+
+func _pursuit_entry(mesh: Node3D, slot: int, length: float, width: float, lights: Array) -> Dictionary:
+	return {"mesh": mesh, "slot": slot, "length": length, "width": width, "lights": lights,
+		"at": 0.0, "x": 0.0, "old_at": 0.0, "old_x": 0.0, "active": false, "service": true,
+		"speed": 0.0, "lateral_velocity": 0.0, "target": 0.0, "next_plan": 0.0}
+
+
+func _pursuit_material(color: Color, roughness: float, glow: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = roughness
+	material.emission_enabled = glow > 0.0
+	material.emission = color
+	material.emission_energy_multiplier = glow
+	return material
+
+
+func _pursuit_box(parent: Node3D, origin: Vector3, size: Vector3, material: Material) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = size
+	box.material = material
+	node.mesh = box
+	node.position = origin
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
+	return node
+
+
+func _update_pursuit(dt: float, previous_station: float, previous_lateral: float) -> void:
+	if not pursuit_enabled:
+		return
+	pursuit.advance(dt, Vector4(station, lateral, road_speed, lateral_speed), world.simulation_limit, traffic, LANE, _drive_patrol, world)
+	for unit in pursuit.units:
+		if unit.active and not unit.physics_spawned:
+			NpcDriver.reset(unit, world)
+			unit.physics_spawned = true
+		_update_pursuit_mesh(unit, previous_station, previous_lateral)
+	_update_pursuit_mesh(pursuit.barrier, previous_station, previous_lateral)
+
+
+func _report_dangerous_weave() -> void:
+	var lane := clampi(roundi(lateral / LANE), -1, 1)
+	if lane == _weave_lane or absf(lateral - float(lane) * LANE) > LANE * 0.34:
+		return
+	var previous := _weave_lane
+	var direction := signi(lane - previous)
+	_weave_lane = lane
+	if not traffic_enabled or road_speed < 47.0:
+		_weave_direction = 0
+		return
+	for car in traffic:
+		if not car.mesh.visible or absf(float(car.at) - station) > 24.0:
+			continue
+		if minf(absf(float(car.x) - float(lane) * LANE), absf(float(car.x) - float(previous) * LANE)) > LANE * 0.60:
+			continue
+		if direction == -_weave_direction and elapsed - _weave_time <= 4.0:
+			slalom_count += 1
+			if pursuit_enabled:
+				pursuit.register_slalom(road_speed)
+		_weave_direction = direction
+		_weave_time = elapsed
+		return
+	_weave_direction = 0
+
+
+func _drive_patrol(unit: Dictionary, dt: float, target_speed: float) -> void:
+	if not unit.physics_spawned:
+		NpcDriver.reset(unit, world)
+		unit.physics_spawned = true
+	var aim := float(unit.get("aim_x", unit.target))
+	NpcDriver.advance(unit, world, dt, target_speed, Vector2(aim, 0.0), 6.5)
+
+
+func _update_pursuit_mesh(unit: Dictionary, previous_station: float, previous_lateral: float) -> void:
+	if not unit.active:
+		return
+	unit.mesh.show()
+	_pose_npc(unit)
+	var flash := posmod(floori(elapsed * 13.0) + int(unit.slot) * 3, 10)
+	var lights: Array = unit.lights
+	var blue := flash in [0, 1, 3]
+	var red := flash in [5, 6, 8]
+	lights[0].visible = blue if lights.size() > 1 else flash < 5
+	if lights.size() > 1:
+		lights[1].visible = red
+		var glow: OmniLight3D = unit.beacon_glow
+		glow.visible = mobile_profile < 0 and (blue or red)
+		glow.light_color = PURSUIT_FLASH_COLORS[0 if blue else 1]
+		glow.light_energy = 2.15
+		unit.lamps.animate(pursuit.signal_age(unit), unit.dynamics.brake > 0.08, pursuit.indicator_direction(unit))
+	_contact(unit, unit.old_at, unit.old_x, previous_station, previous_lateral)
+
+
+func _build_opposing_traffic() -> void:
+	for i in range(18):
+		var index := (i + 1) % traffic_models.size()
+		var vehicle := traffic_models[index].instantiate() as Node3D
+		vehicle.name = "Opposing%02d" % i
+		_tint_traffic(vehicle, i + 2)
+		_add_contact_shadow(vehicle)
+		add_child(vehicle)
+		var lamps := _traffic_lamps(vehicle, index)
+		opposing_traffic.append({"mesh": vehicle, "at": 0.0, "x": 0.0, "speed": 25.0,
+			"length": CAR_DATA[index].length, "width": CAR_DATA[index].width,
+			"code": CAR_DATA[index].code, "lamps": lamps, "wheels": TrafficWheels.new(vehicle)})
+		vehicle.hide()
+
+
+func _opposing_limit() -> int:
+	return RenderQuality.MOBILE_OPPOSING[mobile_profile] if world.endless and mobile_profile >= 0 else opposing_traffic.size()
+
+
+func _reset_opposing_traffic() -> void:
+	for i in range(opposing_traffic.size()):
+		var car := opposing_traffic[i]
+		car.at = station + 88.0 + i * 22.0
+		car.lane_center = world.OTHER_CARRIAGEWAY + ((i % 3) - 1) * LANE
+		car.x = car.lane_center
+		car.cruise = 22.0 + ((i % 3) * 2.5)
+		car.speed = car.cruise
+		if i >= _opposing_limit():
+			car.mesh.hide()
+			continue
+		_reset_opposing_car(car)
+		car.mesh.visible = traffic_enabled and float(car.at) < world.simulation_limit
+
+
+func _reset_opposing_car(car: Dictionary) -> void:
+	NpcDriver.reset(car, world, -1.0)
+	car.lamps.animate(0.0, false, 0.0)
+	_pose_npc(car)
+
+
+func _update_opposing_traffic(dt: float) -> void:
+	var furthest_by_lane := {}
+	if traffic_enabled:
+		for i in _opposing_limit():
+			var car: Dictionary = opposing_traffic[i]
+			furthest_by_lane[car.lane_center] = maxf(float(car.at), furthest_by_lane.get(car.lane_center, -INF))
+	for i in range(opposing_traffic.size()):
+		var car := opposing_traffic[i]
+		if not traffic_enabled or i >= _opposing_limit():
+			car.mesh.hide()
+			continue
+		if float(car.at) < station - 65.0:
+			var spawn_at := station + 350.0 + (i % 3) * 14.0
+			spawn_at = maxf(spawn_at, float(furthest_by_lane[car.lane_center]) + 66.0)
+			car.at = minf(spawn_at, world.simulation_limit + 1.0)
+			furthest_by_lane[car.lane_center] = car.at
+			car.x = car.lane_center
+			car.speed = car.cruise
+			_reset_opposing_car(car)
+		car.mesh.visible = float(car.at) < world.simulation_limit and float(car.at) > 0.0
+		if not car.mesh.visible:
+			continue
+		NpcDriver.advance(car, world, dt, car.cruise, Vector2(car.lane_center, 0.0), 2.3, -1.0)
+		_pose_npc(car)
+		car.lamps.animate(elapsed + i * 0.2, car.dynamics.brake > 0.08, 0.0)
+
+
+func _make_contact_shadow() -> void:
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	ramp.colors = PackedColorArray([Color("#080a11a6"), Color("#080a116a"), Color("#080a1100")])
+	var stamp := GradientTexture2D.new()
+	stamp.gradient = ramp
+	stamp.width = 64
+	stamp.height = 64
+	stamp.fill = GradientTexture2D.FILL_RADIAL
+	stamp.fill_from = Vector2(0.5, 0.5)
+	stamp.fill_to = Vector2(1.0, 0.5)
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = stamp
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	contact_shadow = material
+
+
+func _add_contact_shadow(vehicle: Node3D) -> void:
+	var shadow := MeshInstance3D.new()
+	var shape := PlaneMesh.new()
+	shape.size = Vector2(2.7, 5.2)
+	shadow.mesh = shape
+	shadow.material_override = contact_shadow
+	shadow.position.y = 0.035
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	vehicle.add_child(shadow)
+
+
+func _tint_traffic(vehicle: Node3D, index: int) -> void:
+	var colors := [Color("#2e4e65"), Color("#c7c8cd"), Color("#30343c"), Color("#8c353d"), Color("#74918d"), Color("#b0865e")]
+	for object in vehicle.find_children("*", "MeshInstance3D", true, false):
+		var mesh := object as MeshInstance3D
+		for surface in range(mesh.mesh.get_surface_count()):
+			var material := mesh.get_active_material(surface) as StandardMaterial3D
+			if material != null and material.resource_name.contains("TrafficPaint"):
+				mesh.set_surface_override_material(surface, CarPaint.create(material, colors[index % colors.size()], world._mobile))
+
+
+func _reset_traffic() -> void:
+	if world.endless:
+		for car in traffic:
+			car.traffic_live = false
+			car.at = station - 150.0
+			car.respawn_at = 0.0
+			car.mesh.hide()
+		_observe_traffic()
+		if not traffic_enabled:
+			return
+		for i in difficulty_brain.traffic_limit():
+			var car := traffic[i]
+			var ahead := station + 85.0 + i * 51.0 + rng.randf_range(-5.0, 5.0)
+			# Keep one lane open per group without always leaving the same lane empty.
+			var lane := (i % 2 + floori(i / 4.0)) % 3 - 1
+			if _try_endless_spawn(car, ahead, lane):
+				traffic_ai.index_spawn(car)
+		return
+	for i in range(traffic.size()):
+		var car := traffic[i]
+		var ahead := station + 78.0 + i * 27.0 + rng.randf_range(-8, 8)
+		_place_traffic(car, ahead, (i + 1) % 3 - 1)
+		# Preserve the original initial positions. The previous seed sequence used
+		# three more draws per slot for personality and its two decision timers.
+		rng.randf()
+		rng.randf()
+		rng.randf()
+
+
+func _place_traffic(car: Dictionary, at: float, lane_index: int) -> void:
+	car.at = at
+	car.traffic_live = true
+	car.lane = lane_index
+	car.target_lane = lane_index
+	car.x = float(lane_index) * LANE
+	car.lateral_velocity = 0.0
+	car.speed_bias = rng.randf_range(-5.5, 5.5)
+	if world.endless:
+		var sector := floori((world.station_origin + at) / World.Route.LENGTH)
+		car.speed_bias += World.Route.SPEED_BIAS[world.segment_pool.route.kind(sector)]
+	car.base_speed = traffic_ai.cruise_speed(lane_index) + float(car.speed_bias)
+	car.speed = car.base_speed
+	car.passed = false
+	car.risk_done = false
+	car.risk_gap = INF
+	car.signal_at = 0.0
+	car.move_at = -1.0
+	car.next_check = elapsed + _traffic_profiles.randf_range(0.0, traffic_ai.DECISION_INTERVAL)
+	car.next_change = elapsed + _traffic_profiles.randf_range(1.5, 4.5)
+	car.respawn_at = elapsed
+	var pressure := difficulty_brain.profile_pressure(brain_memory) if world.endless else 0.0
+	traffic_ai.configure_driver(car, lane_index, _traffic_profiles.randf(), pressure)
+	NpcDriver.reset(car, world)
+	car.lamps.animate(0.0, false, 0.0)
+	car.mesh.visible = traffic_enabled and at < world.simulation_limit
+	if car.mesh.visible:
+		_pose_npc(car)
+
+
+func _update_traffic(dt: float, previous_station: float, previous_lateral: float) -> void:
+	if not traffic_enabled:
+		for car in traffic:
+			car.mesh.hide()
+		return
+	_observe_traffic()
+	if world.endless:
+		var frontier: float = brain_memory.frontier
+		if not rival.car.is_empty() and not traffic_ai.active(rival.car):
+			_restore_rival(rival.car)
+			rival.cancel(frontier)
+		if rival.ready(frontier) and pursuit.level <= 1:
+			_try_spawn_rival()
+		_refill_endless_traffic()
+	else:
+		_refill_fixed_traffic()
+	# Pending signals reserve their lane on the same spatial index used for spawns.
+	for car in traffic:
+		if not traffic_ai.active(car):
+			continue
+		if car.get("rival", false):
+			car.speed_bias = rival.pace() - traffic_ai.cruise_speed(int(car.lane))
+			car.base_speed = rival.pace()
+		traffic_ai.refresh_control(car, elapsed)
+	for car in traffic:
+		if not traffic_ai.active(car):
+			continue
+		var old_at := float(car.at)
+		var old_x := float(car.x)
+		var old_speed := float(car.speed)
+		var target_speed := float(car.target_speed)
+		var rate: float = traffic_ai.acceleration_rate(car, target_speed, old_speed)
+		NpcDriver.advance(car, world, dt, target_speed, traffic_ai.lane_reference(car, elapsed), rate)
+		if not NpcDriver.is_recovering(car):
+			traffic_ai.finish_merge(car, elapsed)
+		car.mesh.visible = true
+		_pose_npc(car)
+		car.lamps.animate(elapsed - float(car.signal_at), car.dynamics.brake > 0.08, traffic_ai.indicator_direction(car))
+		_contact(car, old_at, old_x, previous_station, previous_lateral)
+
+
+func _build_rival_kit() -> void:
+	rival_kit = Node3D.new()
+	rival_kit.name = "RivalKit"
+	add_child(rival_kit)
+	var color := StandardMaterial3D.new()
+	color.albedo_color = Color("#a33d80")
+	color.metallic = 0.64
+	var wing := Vector3(1.46, 0.052, 0.22)
+	GarageVisuals._box(rival_kit, "Lame", Vector3.ZERO, wing, color)
+	for x: float in [-0.36, 0.36]:
+		GarageVisuals._box(rival_kit, "Fixation", Vector3(x, -0.10, 0.012), Vector3(0.05, 0.19, 0.10), color)
+	rival_kit.hide()
+
+
+func _reset_rival_kit() -> void:
+	if is_instance_valid(rival_kit):
+		rival_kit.hide()
+		if rival_kit.get_parent() != self:
+			rival_kit.reparent(self, false)
+	for car in traffic:
+		if car.get("rival", false):
+			car.lamps.set_flash(false)
+
+
+func _try_spawn_rival() -> void:
+	if elapsed < rival.next_attempt or traffic_ai.live_count >= difficulty_brain.traffic_limit():
+		return
+	rival.next_attempt = elapsed + 1.0
+	var at := station - 84.0
+	var cruise := clampf(road_speed + 15.0, 58.0, 83.0)
+	var player_lane := clampi(roundi(lateral / LANE), -1, 1)
+	for car in traffic:
+		if traffic_ai.active(car) or float(car.at) >= station - 100.0:
+			continue
+		for lane in [-1, 0, 1]:
+			if lane == player_lane or not pursuit.spawn_clear(at, lane * LANE):
+				continue
+			if not traffic_ai.lane_open(car, lane, at, cruise, 2.65, cruise + 5.0):
+				continue
+			if not traffic_ai.spawn_leaves_lane(lane, at, 48.0, cruise):
+				continue
+			_place_traffic(car, at, lane)
+			car.civil_bias = car.speed_bias
+			car.rival = true
+			car.base_speed = maxf(cruise, 77.0)
+			car.speed = cruise
+			car.dynamics.power_gain = 1.18
+			car.dynamics.speed_gain = 1.10
+			NpcDriver.reset(car, world)
+			_pose_npc(car)
+			traffic_ai.index_spawn(car)
+			rival_kit.reparent(car.mesh, false)
+			rival_kit.position = Vector3(0, 1.18, -float(car.length) * 0.5 + 0.25)
+			rival_kit.show()
+			rival.launch(car)
+			return
+		# Every parked slot uses the same clearance rule. One attempt per second.
+		break
+
+
+func _update_rival(dt: float) -> void:
+	var previous: Dictionary = rival.car
+	var win := rival.update(dt, brain_memory.frontier, station)
+	if not previous.is_empty():
+		if rival.car.is_empty():
+			_restore_rival(previous)
+			if rival.phase == RivalDuel.Phase.RESULT:
+				brain_memory.remember_duel(win)
+				if win:
+					progression.grant_bonus(RivalDuel.WIN_XP, RivalDuel.WIN_CREDITS)
+		else:
+			previous.lamps.set_flash(rival.flash_active())
+
+
+func _restore_rival(car: Dictionary) -> void:
+	car.lamps.set_flash(false)
+	car.speed_bias = car.civil_bias
+	car.base_speed = traffic_ai.cruise_speed(car.lane) + float(car.speed_bias)
+	car.dynamics.power_gain = 1.0
+	car.dynamics.speed_gain = 1.0
+	car.erase("rival")
+	car.erase("civil_bias")
+	rival_kit.hide()
+	if rival_kit.get_parent() != self:
+		rival_kit.reparent(self, false)
+
+
+func _refill_fixed_traffic() -> void:
+	var spawn_limit := minf(station + 555.0, world.simulation_limit - 7.0)
+	for car in traffic:
+		if traffic_ai.active(car):
+			continue
+		car.mesh.hide()
+		if spawn_limit <= station + 245.0 or elapsed < float(car.respawn_at):
+			continue
+		car.respawn_at = elapsed + 0.35
+		var new_at := rng.randf_range(station + 245.0, spawn_limit)
+		var lane_index := rng.randi_range(-1, 1)
+		var cruise: float = traffic_ai.cruise_speed(lane_index)
+		if pursuit.spawn_clear(new_at, lane_index * LANE) and traffic_ai.lane_open(car, lane_index, new_at,
+				cruise + traffic_ai.MIN_SPEED_BIAS, traffic_ai.SIGNAL_LEAD, cruise + traffic_ai.MAX_SPEED_BIAS):
+			_place_traffic(car, new_at, lane_index)
+			traffic_ai.index_spawn(car)
+
+
+
+func _refill_endless_traffic() -> void:
+	traffic_ai.far_interval = performance_manager.far_interval()
+	var absolute: float = world.station_origin + station
+	if brain_memory.needs_traffic_sample(absolute):
+		var counts := Vector4i.ZERO
+		for car in traffic:
+			if traffic_ai.active(car):
+				counts[int(car.driver_style)] += 1
+		brain_memory.observe_traffic(absolute, counts)
+	var needs_car := traffic_ai.live_count < difficulty_brain.traffic_limit() and elapsed >= difficulty_brain.next_spawn
+	for car in traffic:
+		if traffic_ai.active(car):
+			continue
+		car.traffic_live = false
+		car.mesh.hide()
+		if not needs_car:
+			continue
+		var end := minf(station + performance_manager.spawn_reach(), world.simulation_limit - 7.0)
+		var start := station + DifficultyBrain.MIN_CLEAR_DISTANCE
+		if end <= start:
+			continue
+		difficulty_brain.next_spawn = elapsed + difficulty_brain.spawn_interval()
+		needs_car = false
+		var at := rng.randf_range(start, end)
+		var first := rng.randi_range(0, 2)
+		for offset in 3:
+			var lane := (first + offset) % 3 - 1
+			if _try_endless_spawn(car, at, lane):
+				traffic_ai.index_spawn(car)
+				break
+
+
+func _try_endless_spawn(car: Dictionary, at: float, lane: int) -> bool:
+	var cruise: float = traffic_ai.cruise_speed(lane)
+	if not pursuit.spawn_clear(at, lane * LANE):
+		return false
+	if not traffic_ai.spawn_leaves_lane(lane, at, difficulty_brain.escape_gap(), cruise):
+		return false
+	if not traffic_ai.lane_open(car, lane, at, cruise + traffic_ai.MIN_SPEED_BIAS,
+			traffic_ai.SIGNAL_LEAD, cruise + traffic_ai.MAX_SPEED_BIAS):
+		return false
+	_place_traffic(car, at, lane)
+	return true
+
+
+func _pose_npc(car: Dictionary) -> void:
+	_pose(car.mesh, car.at, car.x, car.get("heading_offset", 0.0))
+	var body: RefCounted = car.get("dynamics")
+	if body:
+		car.wheels.animate(body)
+		car.mesh.rotate_object_local(Vector3.RIGHT, -clampf(body.longitudinal_acceleration * 0.004, -0.042, 0.042))
+		car.mesh.rotate_object_local(Vector3.FORWARD, clampf(body.lateral_acceleration * 0.006, -0.048, 0.048))
+
+
+func _resolve_npc_contacts(civilians: Array[Dictionary], patrols: Array[Dictionary], direction: float = 1.0) -> void:
+	var visible_cars: Array[Dictionary] = []
+	for car in civilians:
+		if car.mesh.visible:
+			visible_cars.append(car)
+	visible_cars.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.at) < float(b.at))
+	for i in range(visible_cars.size()):
+		var first := visible_cars[i]
+		var j := i + 1
+		while j < visible_cars.size():
+			var other := visible_cars[j]
+			# Only neighboring positions can reach the existing contact solver.
+			if float(other.at) - float(first.at) > 7.0:
+				break
+			_npc_contact(first, other, direction)
+			j += 1
+	for first in visible_cars:
+		for unit in patrols:
+			_npc_contact(first, unit, direction)
+		if direction > 0.0:
+			_npc_contact(first, pursuit.barrier, direction)
+	for i in range(patrols.size()):
+		var unit := patrols[i]
+		if not unit.mesh.visible:
+			continue
+		for j in range(i + 1, patrols.size()):
+			_npc_contact(unit, patrols[j], direction)
+		_npc_contact(unit, pursuit.barrier, direction)
+
+
+func _npc_contact(first: Dictionary, second: Dictionary, direction: float) -> void:
+	if not second.mesh.visible:
+		return
+	var separation := Vector2(float(second.at) - float(first.at), float(second.x) - float(first.x))
+	if absf(separation.x) > 5.5 or absf(separation.y) > 4.0:
+		return
+	var hit := _sweep_rectangles(separation, separation,
+			Vector2(first.length, first.width) * 0.5, Vector2(second.length, second.width) * 0.5,
+			first.heading_offset, second.get("heading_offset", 0.0))
+	if hit.w <= 0.0:
+		return
+	var a: RefCounted = first.dynamics
+	var b: RefCounted = second.get("dynamics")
+	var tangent: Vector3 = world.tangent_at(first.at)
+	var forward := Vector2(tangent.x, tangent.z).normalized()
+	var normal := forward * hit.x + Vector2(-forward.y, forward.x) * hit.y
+	var offset := forward * separation.x + Vector2(-forward.y, forward.x) * separation.y
+	var arms := _contact_arms(normal, offset, a.yaw, b.yaw if b else 0.0,
+			Vector2(first.length, first.width) * 0.5, Vector2(second.length, second.width) * 0.5)
+	var arm_a := Vector2(arms.x, arms.y)
+	var arm_b := Vector2(arms.z, arms.w)
+	var other_velocity: Vector2 = b.patch_velocity(arm_b) if b else Vector2.ZERO
+	var closure: float = (a.patch_velocity(arm_a) - other_velocity).dot(normal)
+	if closure < 0.0:
+		var inverse: float = a.effective_inverse_mass(arm_a, normal) + (b.effective_inverse_mass(arm_b, normal) if b else 0.0)
+		var impulse := normal * (-closure * 1.04 / inverse)
+		NpcDriver.apply_impact(first, impulse, arm_a)
+		if b:
+			NpcDriver.apply_impact(second, -impulse, arm_b)
+	var correction := normal * (hit.w + 0.002)
+	a.position += correction * (0.5 if b else 1.0)
+	NpcDriver.sync(first, world, direction)
+	_pose_npc(first)
+	if b:
+		b.position -= correction * 0.5
+		NpcDriver.sync(second, world, direction)
+		_pose_npc(second)
+
+
+func _observe_traffic() -> void:
+	var info: Dictionary = CAR_DATA[selected]
+	var c := absf(cos(heading_offset))
+	var s := absf(sin(heading_offset))
+	var length := float(info.length)
+	var width := float(info.width)
+	var player_half := Vector2(length * c + width * s, width * c + length * s) * 0.5
+	traffic_ai.observe(traffic, Vector4(station, lateral, road_speed, lateral_speed), player_half, world.simulation_limit)
+
+
+func _lane_open(subject: Dictionary, lane_index: int, at: float, velocity: float) -> bool:
+	_observe_traffic()
+	return traffic_ai.lane_open(subject, lane_index, at, velocity)
+
+
+func _contact(car: Dictionary, old_at: float, old_x: float, last_at: float, last_x: float) -> void:
+	var start_gap := old_at - last_at
+	var end_gap := float(car.at) - station
+	var info: Dictionary = CAR_DATA[selected]
+	var c := absf(cos(heading_offset))
+	var s := absf(sin(heading_offset))
+	var other_heading := float(car.get("heading_offset", atan2(float(car.get("lateral_velocity", 0.0)), maxf(float(car.speed), 0.01))))
+	var oc := absf(cos(other_heading))
+	var os := absf(sin(other_heading))
+	var extents := Vector2(
+		(float(info["length"]) * c + float(info["width"]) * s + float(car.length) * oc + float(car.width) * os) * 0.5,
+		(float(info["width"]) * c + float(info["length"]) * s + float(car.width) * oc + float(car.length) * os) * 0.5)
+	var start := Vector2(start_gap, old_x - last_x)
+	var end := Vector2(end_gap, float(car.x) - lateral)
+	var movement := end - start
+	var enter := 0.0
+	var leave := 1.0
+	var hit := true
+	for i in range(2):
+		if absf(movement[i]) < 0.00001:
+			if absf(start[i]) > extents[i]:
+				hit = false
+				break
+		else:
+			var first := (-extents[i] - start[i]) / movement[i]
+			var last := (extents[i] - start[i]) / movement[i]
+			var low := minf(first, last)
+			var high := maxf(first, last)
+			if low > enter:
+				enter = low
+			leave = minf(leave, high)
+			if enter > leave:
+				hit = false
+				break
+	var oriented_hit := Vector4(0, 0, -1, 0)
+	if hit:
+		oriented_hit = _sweep_rectangles(start, end,
+			Vector2(float(info["length"]), float(info["width"])) * 0.5,
+			Vector2(float(car.length), float(car.width)) * 0.5,
+			heading_offset, other_heading)
+		hit = oriented_hit.z >= 0.0
+	if hit:
+		var tangent: Vector3 = world.tangent_at(station)
+		var forward := Vector2(tangent.x, tangent.z).normalized()
+		var right := Vector2(-forward.y, forward.x)
+		var normal := forward * oriented_hit.x + right * oriented_hit.y
+		var other: RefCounted = car.get("dynamics")
+		var contact_offset := start.lerp(end, oriented_hit.z)
+		var arms := _contact_arms(normal, forward * contact_offset.x + right * contact_offset.y,
+				dynamics.yaw, other.yaw if other else forward.angle() + other_heading,
+				Vector2(info.length, info.width) * 0.5, Vector2(car.length, car.width) * 0.5)
+		var relative := Vector2(arms.x, arms.y)
+		var other_arm := Vector2(arms.z, arms.w)
+		var other_velocity: Vector2 = other.patch_velocity(other_arm) if other else forward * float(car.speed) + right * float(car.get("lateral_velocity", 0))
+		var other_inverse_mass: float = other.effective_inverse_mass(other_arm, normal) if other else 0.0
+		if other == null and not car.get("service", false):
+			other_inverse_mass = 1.0 / 1400.0
+		var approaching: float = (dynamics.patch_velocity(relative) - other_velocity).dot(normal)
+		if approaching < -0.01:
+			var restitution := 1.035 if other else 1.12
+			var impulse: float = -approaching * restitution / (dynamics.effective_inverse_mass(relative, normal) + other_inverse_mass)
+			dynamics.apply_impulse(normal * impulse, relative)
+			if other:
+				NpcDriver.apply_impact(car, -normal * impulse, other_arm)
+			elif other_inverse_mass > 0.0:
+				car.speed = clampf(float(car.speed) - (normal * impulse).dot(forward) * other_inverse_mass, 0, 50)
+			impact = maxf(impact, minf(0.9, impulse / float(dynamics.profile["mass"]) * 0.07))
+		if oriented_hit.w > 0.0:
+			var separation := normal * minf(1.8, oriented_hit.w + 0.005)
+			dynamics.position += separation * (0.5 if other else 1.0)
+			if other:
+				other.position -= separation * 0.5
+		if other:
+			NpcDriver.sync(car, world)
+			_pose_npc(car)
+		if damage_delay <= 0.0:
+			_register_run_contact()
+		_run_crashed = true
+		car.risk_done = true
+		_project_dynamics()
+	elif not car.get("service", false):
+		if start_gap > 0 and end_gap <= 0 and not bool(car.passed):
+			car.passed = true
+			passed += 1
+			if is_instance_valid(engine_audio):
+				engine_audio.play_passby(end.y, maxf(0.0, road_speed - float(car.speed)), car.get("code", ""), camera_mode == CAMERA_COCKPIT)
+		if not car.get("risk_done", true):
+			_track_close_call(car, start, end, end_gap, extents, other_heading)
+
+
+func _register_run_contact() -> void:
+	penalty += 3.0
+	damage_delay = 1.5
+	_run_crashed = true
+	if pursuit_enabled and not _lan_driving:
+		pursuit.register_contact()
+
+
+func _track_close_call(car: Dictionary, start: Vector2, end: Vector2, end_gap: float, extents: Vector2, other_angle: float) -> void:
+	if minf(absf(start.x), absf(end.x)) < extents.x + 2.0 and minf(absf(start.y), absf(end.y)) < extents.y + RiskScore.MAX_CLEARANCE + 0.3:
+		var info: Dictionary = CAR_DATA[selected]
+		var gap := RiskScore.lateral_clearance(start, end, Vector2(float(info.length), float(info.width)) * 0.5,
+				Vector2(float(car.length), float(car.width)) * 0.5, heading_offset, other_angle)
+		car.risk_gap = minf(float(car.risk_gap), gap)
+	if bool(car.passed) and end_gap < -extents.x - 0.8:
+		car.risk_done = true
+		if float(car.risk_gap) > 0.0 and float(car.risk_gap) <= RiskScore.MAX_CLEARANCE and road_speed >= 27.0:
+			score.pending.append(float(car.risk_gap))
+			if pursuit_enabled:
+				pursuit.register_near_miss(float(car.risk_gap), road_speed)
+
+
+func _contact_arms(normal: Vector2, center_offset: Vector2, angle_a: float, angle_b: float,
+		half_a: Vector2, half_b: Vector2) -> Vector4:
+	# The midpoint of the overlap along the contact face sets the torque lever.
+	var tangent := normal.orthogonal()
+	var a := Vector2.from_angle(angle_a)
+	var b := Vector2.from_angle(angle_b)
+	var extent_a := absf(tangent.dot(a)) * half_a.x + absf(tangent.dot(a.orthogonal())) * half_a.y
+	var extent_b := absf(tangent.dot(b)) * half_b.x + absf(tangent.dot(b.orthogonal())) * half_b.y
+	var offset := center_offset.dot(tangent)
+	var midpoint := (maxf(-extent_a, offset - extent_b) + minf(extent_a, offset + extent_b)) * 0.5
+	var arm_a := tangent * midpoint
+	var arm_b := tangent * (midpoint - offset)
+	return Vector4(arm_a.x, arm_a.y, arm_b.x, arm_b.y)
+
+
+func _sweep_rectangles(start: Vector2, end: Vector2, player_half: Vector2,
+		other_half: Vector2, player_angle: float, other_angle: float) -> Vector4:
+	var player_forward := Vector2.from_angle(player_angle)
+	var player_right := Vector2(-player_forward.y, player_forward.x)
+	var other_forward := Vector2.from_angle(other_angle)
+	var other_right := Vector2(-other_forward.y, other_forward.x)
+	var movement := end - start
+	var enter := 0.0
+	var leave := 1.0
+	var normal := player_forward
+	var minimum_depth := INF
+	var minimum_normal := player_forward
+	var endpoint_overlap := true
+	for axis: Vector2 in [player_forward, player_right, other_forward, other_right]:
+		var extent := player_half.x * absf(player_forward.dot(axis)) + player_half.y * absf(player_right.dot(axis))
+		extent += other_half.x * absf(other_forward.dot(axis)) + other_half.y * absf(other_right.dot(axis))
+		var projection := start.dot(axis)
+		var travel := movement.dot(axis)
+		var endpoint := end.dot(axis)
+		var depth := extent - absf(endpoint)
+		if depth <= 0.0:
+			endpoint_overlap = false
+		if depth < minimum_depth:
+			minimum_depth = depth
+			minimum_normal = axis * (-1.0 if endpoint >= 0.0 else 1.0)
+		if absf(travel) < 0.00001:
+			if absf(projection) > extent:
+				return Vector4(0, 0, -1, 0)
+		else:
+			var first := (-extent - projection) / travel
+			var last := (extent - projection) / travel
+			var low := minf(first, last)
+			leave = minf(leave, maxf(first, last))
+			if low > enter:
+				enter = low
+				var at_contact := projection + travel * enter
+				normal = axis * (-1.0 if at_contact >= 0.0 else 1.0)
+			if enter > leave:
+				return Vector4(0, 0, -1, 0)
+	if enter <= 0.0 and endpoint_overlap:
+		normal = minimum_normal
+	return Vector4(normal.x, normal.y, enter, minimum_depth if endpoint_overlap else 0.0)
+
+
+func _reset_held() -> void:
+	if is_instance_valid(high_beams):
+		high_beams.set_enabled(false)
+	_set_look_back(false)
+	keyboard.clear()
+	for key in held:
+		held[key] = false
+	_keyboard_beams = false
+	_keyboard_look_back = false
+	touch.clear()
+	steer_input = 0.0
+	gas_input = false
+	brake_input = false
+
+
+func _apply_brake_lamps(on: bool) -> void:
+	if world._pc_ultra and is_instance_valid(low_beams):
+		low_beams.update_pc_rear(on,dynamics.reverse_engaged)
+	if vehicle_rig and vehicle_rig._golf_rear_lamps:
+		vehicle_rig._set_golf_brake(on)
+	elif vehicle_rig and vehicle_rig._instant_brakes:
+		vehicle_rig._set_glow(vehicle_rig.BRAKE_GLOW if on else vehicle_rig.TAIL_GLOW)
+
+
+func _build_lan() -> void:
+	lan = LanSession.new()
+	lan.car_count = CAR_DATA.size()
+	lan.name = "LanSession"
+	add_child(lan)
+	lan.status_changed.connect(_on_lan_status)
+	lan.session_ready.connect(_on_lan_ready)
+	lan.session_ended.connect(_on_lan_ended)
+	lan.remote_joined.connect(_add_lan_car)
+	lan.remote_left.connect(_remove_lan_car)
+	lan.drive_started.connect(_start_lan_drive)
+	server_browser = ServerBrowser.new()
+	server_browser.name = "ServerDirectory"
+	add_child(server_browser)
+	server_browser.changed.connect(ui.lan_panel.update_rooms)
+	ui.lan_host_requested.connect(_host_lan)
+	ui.lan_join_requested.connect(_join_lan)
+	ui.lan_start_requested.connect(_request_lan_drive)
+	ui.lan_leave_requested.connect(_leave_lan)
+
+
+func _host_lan(room_name := "Salon NIGHTSHIFT", code := "", infinite := false, online := false) -> void:
+	var saved := _settle_progression()
+	if saved != OK:
+		ui.set_lan_state("error", "Règle la sauvegarde en attente avant d’ouvrir un salon.")
+		return
+	var id := Crypto.new().generate_random_bytes(16).hex_encode()
+	var result := lan.host(LanSession.PORT, selected, id, code, infinite, _route_rng.randi())
+	if result == OK:
+		server_browser.advertise(lan, room_name, online)
+	else:
+		ui.set_lan_state("error", "Hébergement impossible · " + error_string(result))
+
+
+func _join_lan(address: String, code := "", room_id := "") -> void:
+	var saved := _settle_progression()
+	if saved != OK:
+		ui.set_lan_state("error", "Règle la sauvegarde en attente avant de rejoindre un salon.")
+		return
+	var result := lan.join(address, LanSession.PORT, selected, code, room_id)
+	if result != OK:
+		ui.set_lan_state("error", "Connexion impossible · " + error_string(result))
+
+
+func _request_lan_drive() -> void:
+	var result := lan.start_drive()
+	if result != OK:
+		_leave_lan()
+		ui.set_lan_state("error", "Départ impossible · " + error_string(result))
+
+
+func _on_lan_status(detail: String) -> void:
+	if lan.is_active() and not _lan_driving:
+		ui.set_lan_state("hosting" if lan.is_host() else "connecting", detail)
+
+
+func _on_lan_ready(hosting: bool) -> void:
+	if not _lan_driving:
+		ui.set_lan_state("host_ready" if hosting else "client_ready",
+			"Deux pilotes connectés." if hosting else "Le salon est prêt. L’hôte lance la course.")
+
+
+func _on_lan_ended(reason: String) -> void:
+	var was_driving := _lan_driving
+	_lan_driving = false
+	_remove_lan_car()
+	if was_driving:
+		_show_menu()
+	ui.set_lan_state("error", reason)
+
+
+func _leave_lan() -> void:
+	var was_driving := _lan_driving
+	_lan_driving = false
+	server_browser.stop_advertising()
+	lan.close()
+	_remove_lan_car()
+	if was_driving:
+		_show_menu()
+	ui.set_lan_state("idle")
+
+
+func _close_game() -> void:
+	if _closing_game:
+		return
+	_closing_game = true
+	if server_browser and server_browser.is_published():
+		server_browser.stop_advertising()
+		lan.close()
+		await get_tree().create_timer(0.8).timeout
+	get_tree().quit()
+
+
+func _start_lan_drive() -> void:
+	_lan_driving = true
+	ui.set_lan_state("racing")
+	_start()
+
+
+func _add_lan_car(car_index: int) -> void:
+	_remove_lan_car()
+	var info: Dictionary = CAR_DATA[car_index]
+	_remote_car = RemoteLanCar.new()
+	world.add_child(_remote_car)
+	_remote_car.build(_driver_scene(car_index), info, PackedStringArray(SIGNAL_LENSES.get(info.code, [])))
+	lan.remote_snapshot.connect(_remote_car.receive_snapshot)
+	lan.remote_lights_changed.connect(_remote_car.set_lights)
+
+
+func _remove_lan_car() -> void:
+	if not is_instance_valid(_remote_car):
+		return
+	lan.remote_snapshot.disconnect(_remote_car.receive_snapshot)
+	lan.remote_lights_changed.disconnect(_remote_car.set_lights)
+	_remote_car.queue_free()
+	_remote_car = null
+
+
+func _lan_light_bits() -> int:
+	var bits := LanSession.BRAKE if brake_input else 0
+	if high_beams.enabled:
+		bits |= LanSession.HIGH_BEAMS
+	if dynamics.reverse_engaged:
+		bits |= LanSession.REVERSE
+	var lamps: GolfRearLamps = vehicle_rig._golf_rear_lamps
+	if not lamps or lamps._parking:
+		bits |= LanSession.PARKING
+	if lamps and lamps._fog:
+		bits |= LanSession.FOG
+	return bits
+
+
+func _publish_lan_lights() -> void:
+	if _lan_driving:
+		lan.publish_lights(_lan_light_bits(), indicator_mode)
+
+
+func _pause() -> void:
+	_paused_from = state
+	state = "paused"
+	ui.intro_overlay.hide()
+	_reset_held()
+	_apply_brake_lamps(false)
+	_publish_lan_lights()
+	if _lan_driving:
+		lan.publish(1.0, player.global_transform, 0.0, 0.0, _lan_light_bits(), indicator_mode)
+	touch.hide()
+	modal_title.text = "PAUSE"
+	result.text = "Ton partenaire peut continuer de rouler." if _lan_driving else "La course reprend au même endroit."
+	modal_action.text = "Reprendre"
+	ui.graphics_pause.show()
+	ui.photo_button.show()
+	ui.music_button.show()
+	ui.refresh_music()
+	modal.show()
+
+
+func _resume() -> void:
+	state = _paused_from
+	modal.hide()
+	ui.intro_overlay.visible = state == "intro"
+	touch.visible = using_touch and state == "running"
+
+
+func _finish() -> void:
+	if state != "running" or not world.has_finish() or _lan_driving:
+		return
+	state = "finished"
+	_reset_held()
+	touch.hide()
+	var total := elapsed + penalty
+	var prior := float(record.get_value("times", _record_key(), 0))
+	var is_record := prior == 0 or total < prior
+	var final_score := floori(score.total)
+	var score_record := final_score > int(record.get_value("scores", _record_key(), 0))
+	if not smoke and capture_path.is_empty():
+		if is_record:
+			_finish_records["times"] = [_record_key(), total]
+		if score_record:
+			_finish_records["scores"] = [_record_key(), final_score]
+	progression.mark_finished()
+	var saved := _settle_progression() == OK
+	modal_title.text = "NOUVEAU RECORD" if saved and is_record else "ARRIVÉE"
+	result.text = "%s   ·   %d dépassements   ·   +%d s\n%d pts   ·   %d frôlements   ·   Combo %d" % [_time(total), passed, int(penalty), final_score, score.close_calls, score.best_streak]
+	if saved:
+		result.text += "\n+%d CR   ·   +%d XP   ·   %.2f km parcourus" % [last_run_reward, progression.last_xp, run_distance_m / 1000.0]
+		if not progression.last_missions.is_empty():
+			result.text += "\nMissions terminées : %d" % progression.last_missions.size()
+	else:
+		result.text += "\nRécompenses en attente. Rejouer ou retourner au garage relance la sauvegarde."
+	modal_action.text = "REJOUER    →"
+	ui.graphics_pause.hide()
+	ui.photo_button.hide()
+	ui.music_button.hide()
+	modal.show()
+
+
+func _time(seconds: float) -> String:
+	return "%02d:%02d.%02d" % [int(seconds / 60), int(seconds) % 60, int(seconds * 100) % 100]
+
+
+func _route_progress() -> float:
+	return station / world.route_length if world.has_finish() else 0.0
+
+func distance_caption() -> String:
+	if world.endless:
+		return "%.2f KM PARCOURUS" % (run_distance_m / 1000.0)
+	return "%.2f / %.2f KM" % [station / 1000.0, world.route_length / 1000.0]
+
+func _section_name() -> String:
+	if world.endless:
+		var index := floori((world.station_origin + station) / World.Route.LENGTH)
+		return World.Route.TITLES[world.segment_pool.route.kind(index)]
+	if station < world.bridge_start:
+		return "HONMOKU"
+	return "PONT DE YOKOHAMA" if station <= world.bridge_end else "DAIKOKU"
+
+
+func _update_hud() -> void:
+	time_label.text = _time(elapsed + penalty)
+	section_label.text = _section_name()
+	var mode_label := ("MULTI · %d/%d" % [2 if lan.is_ready() else 1, LanSession.CAPACITY]) if _lan_driving else ("%d DÉPASSEMENTS" % passed if traffic_enabled else "PISTE LIBRE")
+	overtakes_label.text = "%s   ·   %s" % [mode_label, distance_caption()]
+	message.visible = damage_delay > 0
+	if ui.has_method("refresh_gauges"):
+		ui.refresh_gauges()
+	ui.refresh_risk()
+	ui.refresh_duel(rival if world.endless else null)
+
+
+func _build_audio() -> void:
+	if smoke or not capture_path.is_empty() or DisplayServer.get_name() == "headless":
+		return
+	engine_audio = VehicleAudio.new()
+	add_child(engine_audio)
+	music_player = AudioStreamPlayer.new()
+	music_player.name = "WanganRadio"
+	music_player.volume_db = -13.0
+	add_child(music_player)
+	_load_music()
+
+
+func advance_music() -> void:
+	music_track = (music_track + 1) % (TRACKS.size() + 1)
+	record.set_value("settings", "music_track", music_track)
+	_load_music()
+	_save_preferences()
+	ui.refresh_music()
+
+
+func music_caption() -> String:
+	return "MOTEUR SEUL" if music_track == 0 else TRACKS[music_track - 1].to_upper()
+
+
+func _load_music() -> void:
+	if not is_instance_valid(music_player):
+		return
+	music_player.stop()
+	music_player.stream = null
+	if music_track > 0:
+		var track := load(TRACK_FILES[music_track - 1]) as AudioStreamWAV
+		if track:
+			track = track.duplicate()
+			track.loop_mode = AudioStreamWAV.LOOP_FORWARD
+			track.loop_end = int(track.get_length() * track.mix_rate)
+			music_player.stream = track
+
+
+func _audio_frame(dt: float) -> void:
+	if not is_instance_valid(engine_audio):
+		return
+	var running := state == "running"
+	var audible := sound_enabled and (running or state == "intro")
+	if is_instance_valid(music_player) and music_player.stream != null:
+		if audible and not music_player.playing:
+			music_player.play()
+		elif not audible and music_player.playing:
+			music_player.stop()
+	var inside: bool = camera_mode == CAMERA_COCKPIT and cockpit._inside
+	engine_audio.update_state(dt, str(CAR_DATA[selected]["code"]), engine_rpm, redline_rpm,
+			dynamics.throttle, shift_delay > 0.0, audible, inside, gear, dynamics.boost, float(gas_input))
+	var slip := maxf(dynamics.front_slip, dynamics.rear_slip) * 2.5
+	if dynamics.brake > 0.75:
+		slip += 0.16
+	engine_audio.update_road(dt, speed, clampf(slip, 0.0, 1.0), audible, inside)
+	engine_audio.update_pursuit(dt, pursuit.level, pursuit.proximity, audible and running, inside)
+
+
+func _build_ui() -> void:
+	var dashboard := RaceUI.new()
+	dashboard.name = "RaceUI"
+	add_child(dashboard)
+	dashboard.build(self)
+
+
+func _run_smoke() -> void:
+	set_solo_route(false)
+	if world.route_length < 3000 or driver_models.size() != CAR_DATA.size():
+		push_error("Invalid course or model import.")
+		get_tree().quit(1)
+		return
+	for i in range(CAR_DATA.size()):
+		_select_car(i)
+		_choose_paint(3)
+		var paint_found := false
+		for node in player_model.find_children("*", "MeshInstance3D", true, false):
+			var mesh := node as MeshInstance3D
+			for surface in range(mesh.mesh.get_surface_count()):
+				if mesh.get_surface_override_material(surface) != null:
+					paint_found = true
+		if not paint_found:
+			push_error("No changeable body material was found for " + str(CAR_DATA[i]["label"]))
+			get_tree().quit(1)
+			return
+	# Exercise the actual recording resources even in an exported headless smoke run.
+	var audio_probe := VehicleAudio.new()
+	add_child(audio_probe)
+	for info in CAR_DATA:
+		audio_probe.update_state(0.1, str(info["code"]), 4200.0, 8000.0, 1.0, false, true, false)
+		for layer in audio_probe.players:
+			if layer.stream == null or layer.stream.get_length() < 0.35 or not layer.playing:
+				push_error("An exported engine recording failed to play.")
+				get_tree().quit(1)
+				return
+		audio_probe.update_state(0.1, str(info["code"]), 4200.0, 8000.0, 1.0, false, false, false)
+		for layer in audio_probe.players:
+			if layer.playing:
+				push_error("The recorded engine did not mute.")
+				get_tree().quit(1)
+				return
+	audio_probe.update_state(0.1, "GOLF_R", 6000.0, 6800.0, 1.0, false, true, false, 2)
+	audio_probe.update_state(0.1, "GOLF_R", 6000.0, 6800.0, 1.0, true, true, false, 3)
+	if audio_probe.dsg_shift_count != 1 or not audio_probe.dsg_player.playing:
+		push_error("The exported DSG effect failed to play on a loaded upshift.")
+		get_tree().quit(1)
+		return
+	audio_probe.update_state(0.1, "GOLF_R", 6000.0, 6800.0, 1.0, false, false, false, 3)
+	if audio_probe.dsg_player.playing:
+		push_error("The exported DSG effect did not mute.")
+		get_tree().quit(1)
+		return
+	print("DSG_EXPORT_ASSETS_OK variants=", audio_probe.dsg_samples.size())
+	audio_probe.queue_free()
+	print("RECORDED_ENGINE_ASSETS_OK vehicles=", CAR_DATA.size())
+	var heading: Vector3 = world.tangent_at(world.bridge_start)
+	var shift: Vector3 = world.point_at(world.bridge_start, 3.5) - world.point_at(world.bridge_start)
+	if shift.dot(heading.cross(Vector3.UP)) < 3.49:
+		push_error("The steering direction is inverted.")
+		get_tree().quit(1)
+		return
+	_start_from_menu()
+	if state != "intro" or hud.visible or elapsed != 0.0:
+		push_error("The race intro did not start before driving.")
+		get_tree().quit(1)
+		return
+	_advance_intro(INTRO_DURATION)
+	for _i in range(6):
+		await get_tree().physics_frame
+	if state != "running" or station <= 8.0 or not player.position.is_finite():
+		push_error("The race did not advance.")
+		get_tree().quit(1)
+		return
+	_pause()
+	_resume()
+	var probe := {"at": station, "x": lateral, "width": 1.8, "length": 4.5, "speed": 20.0, "passed": false}
+	_contact(probe, station + 1.0, lateral, station - 1.0, lateral)
+	if penalty != 3.0 or damage_delay <= 0.0:
+		push_error("Collision and time penalty were not applied.")
+		get_tree().quit(1)
+		return
+	station = world.route_length - 1.1
+	_reset_dynamics(27.0)
+	_physics_process(0.1)
+	if state != "finished":
+		push_error("The finish line did not trigger.")
+		get_tree().quit(1)
+		return
+	_start()
+	if state != "running" or penalty != 0 or passed != 0:
+		push_error("Restart did not reset state.")
+		get_tree().quit(1)
+		return
+	print("ROAD_DETAILS_OK ", world.road_details.detail_counts, " opposing=", opposing_traffic.size())
+	print("SMOKE_OK route=%.2f models=%d traffic=%d" % [world.route_length, driver_models.size(), traffic.size()])
+	_show_menu()
+	var endless_button := menu.find_child("EndlessRoute", true, false) as Button
+	if not endless_button:
+		push_error("Missing endless route selector.")
+		get_tree().quit(1)
+		return
+	endless_button.pressed.emit()
+	_start_from_menu()
+	_advance_intro(INTRO_DURATION)
+	station = 3482.0
+	world.stream_at(station)
+	_reset_dynamics(40.0)
+	_physics_process(1.0 / 60.0)
+	if not world.endless or state != "running" or station <= 3482.0 or not world.segment_pool.visible:
+		push_error("Endless export failed to drive beyond the fixed finish.")
+		get_tree().quit(1)
+		return
+	print("ENDLESS_EXPORT_OK station=", station, " slots=", world.segment_pool.COUNT)
+	_show_menu()
+	_audio_frame(0.016)
+	await get_tree().create_timer(0.18).timeout
+	get_tree().quit()
+
+
+func _capture_preview() -> void:
+	_select_car(0)
+	_apply_paint(0)
+	for _i in range(8):
+		await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(capture_path.path_join("menu.png"))
+	ui._show_page(0)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(capture_path.path_join("showroom.png"))
+	ui._show_page(1)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(capture_path.path_join("garage.png"))
+	ui._show_page(2)
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(capture_path.path_join("settings.png"))
+	_start()
+	station = world.bridge_start + 115
+	lateral = -LANE
+	_reset_dynamics(27.0)
+	_pose(player, station, lateral)
+	_reset_traffic()
+	_place_traffic(traffic[0], station + 34, 0)
+	_place_traffic(traffic[1], station + 64, 1)
+	_follow_camera(0, true)
+	_update_hud()
+	for _i in range(8):
+		await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(capture_path.path_join("course.png"))
+	_next_camera()
+	for _i in range(6):
+		await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(capture_path.path_join("capot.png"))
+	_next_camera()
+	for _i in range(6):
+		await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(capture_path.path_join("large.png"))
+	_next_camera()
+	for _i in range(6):
+		await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(capture_path.path_join("cockpit.png"))
+	_pause()
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(capture_path.path_join("pause.png"))
+	for car_index in range(1, CAR_DATA.size()):
+		_show_menu()
+		_select_car(car_index)
+		ui._show_page(1)
+		for _i in range(4):
+			await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(capture_path.path_join("garage-%d.png" % car_index))
+	get_tree().quit()

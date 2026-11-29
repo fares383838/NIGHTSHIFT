@@ -1,0 +1,27 @@
+# Keep only the maintainable project and the multiplayer directory source.
+/*
+!/.gitignore
+!/AGENTS.md
+!/Godot/
+!/server-directory/
+
+/Godot/.godot/
+/Godot/export_templates/
+/Godot/feature_profiles/
+/Godot/script_templates/
+/Godot/text_editor_themes/
+/server-directory/.wrangler/
+**/node_modules/
+**/.env
+**/.env.*
+**/.dev.vars*
+**/wangan.cfg
+**/*.keystore
+**/*.jks
+**/*.pem
+**/*.pfx
+**/*.exe
+**/*.apk
+**/*.aab
+**/*.pck
+**/*.zip

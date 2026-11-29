@@ -1,0 +1,35 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://lobby_background.gd" id="1"]
+
+[node name="LobbyBackground" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Vehicle" type="Node3D" parent="."]
+
+[node name="CinematicCamera" type="Camera3D" parent="."]
+current = false
+fov = 40.0
+near = 0.1
+far = 10000.0
+
+[node name="RoseKey" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-22, 38, 0)
+light_color = Color(1, 0.67, 0.81, 1)
+light_energy = 0.76
+light_specular = 0.12
+shadow_enabled = true
+directional_shadow_max_distance = 65.0
+
+[node name="VioletRim" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-39, -109, 0)
+light_color = Color(0.70, 0.56, 1, 1)
+light_energy = 0.56
+light_specular = 0.15
+
+[node name="WheelFill" type="OmniLight3D" parent="."]
+position = Vector3(2.55, 1.0, 2.45)
+light_color = Color(0.80, 0.69, 1, 1)
+light_energy = 0.34
+light_specular = 0.22
+omni_range = 4.4

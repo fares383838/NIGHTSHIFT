@@ -1,0 +1,8 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="PackedScene" path="res://assets/cars/2020_mercedes-benz_a45_s_amg_4matic.glb" id="1"]
+
+[node name="MercedesA45S" type="Node3D"]
+
+[node name="AMGModel" parent="." instance=ExtResource("1")]
+transform = Transform3D(99.856, 0, 0, 0, 99.856, 0, 0, 0, 99.856, 0, 0.033452, 0.048430)

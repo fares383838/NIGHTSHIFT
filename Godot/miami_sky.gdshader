@@ -1,5 +1,6 @@
 shader_type sky;
 uniform sampler2D wisps : repeat_enable, filter_linear_mipmap;
+uniform float nightfall : hint_range(0.,1.) = 0.;
 uniform vec3 sunset_dir = vec3(-0.42,0.104,-0.902);
 void sky(){
 	vec3 d=normalize(EYEDIR);
@@ -23,6 +24,11 @@ void sky(){
 	air=mix(air,cloud,coverage*.86);
 	float haze=pow(sun,78.)*(1.-.76*coverage);
 	COLOR=air+vec3(.42,.18,.06)*haze+vec3(1.48,.72,.29)*smoothstep(.99977,.99994,sun)*(1.-.87*coverage);
+	if (nightfall>0.) {
+		vec3 night=mix(vec3(.165,.105,.24),vec3(.018,.022,.075),smoothstep(.01,.63,h));
+		night+=vec3(.11,.045,.065)*edge*coverage;
+		COLOR=mix(COLOR,night,nightfall);
+	}
 	// The radiance map lights the scene without mirroring the full sky brightness.
 	if (AT_CUBEMAP_PASS) {
 		COLOR *= 0.55;

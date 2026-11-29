@@ -523,7 +523,7 @@ func _resolve_barriers() -> void:
 				if distance > support:
 					support = distance
 					contact = corner
-		var edge := 5.96 if side < 0.0 else 6.48
+		var edge: float = world.road_edge(station,side)
 		var penetration := lateral * side + support - edge
 		if penetration <= 0.0:
 			continue
@@ -2444,6 +2444,9 @@ func distance_caption() -> String:
 	return "%.2f / %.2f KM" % [station / 1000.0, world.route_length / 1000.0]
 
 func _section_name() -> String:
+	if world.miami and world.endless:
+		var index := floori((world.station_origin+station)/World.Route.LENGTH)
+		return World.Voyage.Journey.NAMES[world._miami_voyage.itinerary.chapter(index).x]
 	if world.miami:
 		return ["OCEAN DRIVE","SOUTH BEACH","RICKENBACKER","BISCAYNE BAY"][posmod(floori((world.station_origin+station)/World.Route.LENGTH),4)]
 	if world.endless:
@@ -2515,6 +2518,7 @@ func _audio_frame(dt: float) -> void:
 		elif not audible and music_player.playing:
 			music_player.stop()
 	var inside: bool = camera_mode == CAMERA_COCKPIT and cockpit._inside
+	engine_audio.set_tunnel(audible and world.endless and world.miami and _section_name()=="HARBOR TUNNEL")
 	engine_audio.update_state(dt, str(CAR_DATA[selected]["code"]), engine_rpm, redline_rpm,
 			dynamics.throttle, shift_delay > 0.0, audible, inside, gear, dynamics.boost, float(gas_input))
 	var slip := maxf(dynamics.front_slip, dynamics.rear_slip) * 2.5

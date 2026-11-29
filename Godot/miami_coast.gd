@@ -333,7 +333,7 @@ func _block(k:int,section:int,style:int) -> Array:
 		_downtown(f,style,j,k)
 	var hut := Route.local_frame(k,section,127.)
 	_item(Detail.LIFEGUARD,hut,Vector3(-26.,-1.6,0),Vector3.ONE,Color.WHITE)
-	if style==2:
+	if style==2 and route is CoastRoute:
 		for s:float in [65.,195.]:
 			var f := Route.local_frame(k,section,s)
 			for x:float in [-7.1,20.6]:

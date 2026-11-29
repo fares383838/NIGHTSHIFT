@@ -201,6 +201,8 @@ static func _resolve_rail(car: Dictionary, world, direction: float) -> void:
 	var outward := right * side
 	var contact := longitudinal * signf(longitudinal.dot(outward)) + transverse * signf(transverse.dot(outward))
 	var edge := 5.96 if side < 0.0 else 6.48
+	if direction > 0 and world is WanganWorld:
+		edge = world.road_edge(car.at,side)
 	var overlap := absf(x) + contact.dot(outward) - edge
 	if overlap <= 0.0:
 		return

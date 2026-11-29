@@ -1,0 +1,446 @@
+extends "res://miami_coast.gd"
+
+const Journey = preload("res://miami_voyage_route.gd")
+const Deck = preload("res://miami_voyage_deck.gd")
+const B = Journey.Biome
+const STEEL := Color("#94b3bc")
+const CREAM := Color("#e8d4b4")
+const BLUE := Color("#63c9e7")
+const ROSE := Color("#f58cb6")
+const GOLD := Color("#f2b774")
+const HULL := 9
+const FLASH := 10
+var itinerary := Journey.new()
+var kits := []
+var capacity := PackedInt32Array()
+var decks := []
+var boards := []
+var fleets := []
+var buffers := []
+var frame_rows: Array[Transform3D] = []
+var extra := PackedFloat32Array()
+var palm_kits := []
+var palm_slots := []
+var signs := ["DOWNTOWN", "SOUTH BEACH", "I-95 NORTH", "AIRPORT"]
+
+func prepare(world) -> void:
+	super.prepare(world)
+	route = itinerary
+	# The parent prepares the original hotel's shared meshes and palm pool.
+	var boat := _yacht()
+	var float_mat := ShaderMaterial.new()
+	float_mat.shader = preload("res://miami_marina.gdshader")
+	boat.surface_set_material(0,float_mat)
+	var beacon := BoxMesh.new()
+	beacon.size = Vector3.ONE
+	var pulse := ShaderMaterial.new()
+	var shader := Shader.new()
+	shader.code = "shader_type spatial; void fragment(){ALBEDO=COLOR.rgb*.45; EMISSION=COLOR.rgb*(.40+1.3*smoothstep(.70,.93,sin(TIME*3.4))); ROUGHNESS=.65;}"
+	pulse.shader = shader
+	beacon.material = pulse
+	assert(shapes.size() == HULL)
+	shapes.append(boat)
+	shapes.append(beacon)
+	_build_kits()
+	for v in 4:
+		palm_kits.append(_palm_layout(0,0,v))
+	var road := ShaderMaterial.new()
+	road.shader = preload("res://miami_voyage_pavement.gdshader")
+	road.set_shader_parameter("grain",preload("res://assets/asphalt.jpg"))
+	var lining := ShaderMaterial.new()
+	lining.shader = preload("res://miami_tunnel.gdshader")
+	extra.resize(27)
+	frame_rows.resize(27)
+	for slot in tiles.size():
+		var tile := tiles[slot]
+		var strips: Array[MeshInstance3D] = []
+		for type in [Deck.Surface.ROAD,Deck.Surface.LAND,Deck.Surface.LINING]:
+			var part := Deck.new()
+			tile.add_child(part)
+			part.setup(type,[road,shore,lining][type])
+			strips.append(part)
+		decks.append(strips)
+		var groups := []
+		var packed := []
+		for i in shapes.size():
+			var node: MultiMeshInstance3D
+			if i < HULL:
+				node = tile.get_child(i+1)
+			else:
+				node = MultiMeshInstance3D.new()
+				tile.add_child(node)
+				node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_colors = true
+			mm.mesh = shapes[i]
+			mm.instance_count = capacity[i]
+			mm.visible_instance_count = 0
+			node.multimesh = mm
+			groups.append(mm)
+			var data := PackedFloat32Array()
+			data.resize(capacity[i]*16)
+			packed.append(data)
+		fleets.append(groups)
+		buffers.append(packed)
+		var sign := Label3D.new()
+		sign.pixel_size = .014
+		sign.font_size = 32
+		sign.outline_size = 5
+		sign.modulate = Color("#e2fff1")
+		sign.double_sided = false
+		tile.add_child(sign)
+		boards.append(sign)
+		var plate := StandardMaterial3D.new()
+		plate.albedo_color = Color("#225c58")
+		for part: Vector4 in [Vector4(0,0,-.15,10.8),Vector4(1.5,1.15,-.30,40),Vector4(-18,-3.65,-.32,.28),Vector4(21,-3.65,-.32,.28)]:
+			var piece := MeshInstance3D.new()
+			piece.mesh = shapes[0]
+			piece.material_override = plate
+			piece.position = Vector3(part.x,part.y,part.z)
+			piece.scale = Vector3(part.w,2.15 if part.w == 10.8 else (.25 if part.w>1 else 9.6),.18)
+			sign.add_child(piece)
+		var palms := [[],[],[]]
+		for row: Array in palms:
+			row.resize(PALM_ROWS)
+		palm_slots.append(palms)
+	cache.clear()
+	last_cell = -100
+
+func _yacht() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sections := [Vector2(-.5,.025),Vector2(-.28,.38),Vector2(.14,.50),Vector2(.49,.43)]
+	for row in sections.size()-1:
+		var a: Vector2=sections[row]
+		var b: Vector2=sections[row+1]
+		for side: float in [-1,1]:
+			var keel_a:=Vector3(side*a.y*.59,-.45,a.x)
+			var rim_a:=Vector3(side*a.y,.25,a.x)
+			var keel_b:=Vector3(side*b.y*.59,-.45,b.x)
+			var rim_b:=Vector3(side*b.y,.25,b.x)
+			for point: Vector3 in [keel_a,rim_a,rim_b,keel_a,rim_b,keel_b]:
+				st.set_color(Color("#cfdbda"))
+				st.add_vertex(point)
+		for point: Vector3 in [Vector3(-a.y,.25,a.x),Vector3(b.y,.25,b.x),Vector3(a.y,.25,a.x),Vector3(-a.y,.25,a.x),Vector3(-b.y,.25,b.x),Vector3(b.y,.25,b.x)]:
+			st.set_color(Color("#c8a879"))
+			st.add_vertex(point)
+	var cabin := BoxMesh.new()
+	for layer: Vector4 in [Vector4(.54,.30,.51,.40),Vector4(.50,.30,.40,.70),Vector4(.60,.07,.49,.89)]:
+		cabin.size=Vector3(layer.x,layer.y,layer.z)
+		var arrays:=cabin.get_mesh_arrays()
+		for k: int in arrays[Mesh.ARRAY_INDEX]:
+			st.set_color(Color("#33586a") if layer.w==.70 else Color("#fff3db"))
+			var v: Vector3=arrays[Mesh.ARRAY_VERTEX][k]
+			st.add_vertex(v+Vector3(0,layer.w,.07))
+	st.generate_normals()
+	return st.commit()
+
+func _box_at(p: Vector3, size: Vector3, tint: Color, group := 0) -> void:
+	_item(group,Transform3D.IDENTITY,p,size,tint)
+
+func _bar(a: Vector3,b: Vector3,width: float,tint: Color, group := 0) -> void:
+	_beam_at(Transform3D.IDENTITY,a,b,width,tint,group)
+
+func _build_kits() -> void:
+	capacity.resize(shapes.size())
+	for biome in 5:
+		for variant in 4:
+			batches = []
+			for shape in shapes:
+				batches.append([])
+			if biome == B.COAST:
+				# Read the existing Ocean Drive recipe once at load time.
+				_block(0,0,variant)
+				# Old decorative bridge arches belong to fixed Miami only.
+			else:
+				_common(biome,variant)
+				match biome:
+					B.BRIDGE: _bridge(variant)
+					B.TUNNEL: _tunnel(variant)
+					B.CITY: _district(variant)
+					B.PORT: _marina(variant)
+			kits.append(batches)
+			for i in shapes.size():
+				capacity[i] = maxi(capacity[i],batches[i].size())
+
+func _common(biome: int,v: int) -> void:
+	for i in 26:
+		var z := -5.-10*i
+		for x: float in [-6.12,6.7,19.52]:
+			if biome == B.BRIDGE:
+				_box_at(Vector3(x,.64,z),Vector3(.17,.17,10.08),STEEL)
+				_box_at(Vector3(x,1.07,z),Vector3(.13,.12,10.08),CREAM)
+				_box_at(Vector3(x,.55,z),Vector3(.18,1.12,.22),STEEL)
+			else:
+				_box_at(Vector3(x,.38,z),Vector3(.30,.76,10.08),CREAM)
+			if i%3 == v%3:
+				_box_at(Vector3(x,.83,z),Vector3(.13,.1,.3),GOLD,FLASH)
+		if biome != B.TUNNEL and i%5 == 1:
+			_box_at(Vector3(6.7,4.3,z),Vector3(.18,8.6,.20),STEEL)
+			_box_at(Vector3(6.7,8.65,z),Vector3(5.2,.14,.20),STEEL)
+			for x: float in [4.3,9.1]:
+				_box_at(Vector3(x,8.55,z),Vector3(.8,.13,.32),GOLD,2)
+
+func _bridge(v: int) -> void:
+	for i in 26:
+		_box_at(Vector3(4.95,-.83,-5-i*10),Vector3(30.0,1.6,10.12),STEEL)
+	var z := -102.-v*12
+	for side: float in [-1,1]:
+		var x := -8.2 if side < 0 else 21.5
+		_box_at(Vector3(x,9,z),Vector3(2.5,76,3.2),CREAM)
+		var top := Vector3(x-side*4.4,47,z)
+		_bar(Vector3(x,20,z),top,2.3,CREAM)
+		for j in range(1,8):
+			for direction: float in [-1,1]:
+				var at := z + j*13.5*direction
+				_box_at(Vector3(x,.11,at),Vector3(1.15,2.6,1.65),CREAM)
+				_box_at(Vector3(x-side*1.2,-.69,at),Vector3(3.5,.64,1.22),STEEL)
+				_bar(Vector3(x-side*(4.4-j*.23),47-j*.74,z),Vector3(x,1.2,at),.19,STEEL)
+				_bar(Vector3(x-side*(4.4-j*.23),47-j*.74,z)+Vector3.UP*.2,Vector3(x,1.42,at),.09,[BLUE,ROSE,Color("#97acff")][(v+j)%3],2)
+	_box_at(Vector3(6.65,39,z),Vector3(25.5,1.4,2.4),CREAM)
+	for i in 2:
+		_downtown(Transform3D(Basis.IDENTITY,Vector3(220,-1,-45-i*132)),v,i,4)
+
+func _tunnel(v: int) -> void:
+	var tint: Color = [Color("#e2e8f3"),BLUE,GOLD,Color("#f5d4ad")][v]
+	for i in 26:
+		var z := -5-i*10.
+		for x: float in [-4.,17.]:
+			_box_at(Vector3(x,8.4,z),Vector3(.38,.22,4.7),tint,2)
+		for x: float in [-7.05,20.36]:
+			_box_at(Vector3(x,1.4,z),Vector3(.22,.12,9.98),BLUE,2)
+		if i%8==2:
+			_box_at(Vector3(-7.10,1.74,z),Vector3(.30,3.45,2.15),STEEL)
+			_box_at(Vector3(-6.88,3.7,z),Vector3(.18,.44,1.65),Color("#78ecaf"),2)
+	for i: int in [0,13]:
+		var z := -1-i*10.
+		for x: float in [-7.5,20.9]:
+			_box_at(Vector3(x,2.45,z),Vector3(1.15,5.4,1.1),STEEL)
+		for j in 8:
+			var a := PI*j/8.
+			var b := PI*(j+1)/8.
+			_bar(Vector3(6.7+14.4*cos(a),4.6+6.6*sin(a),z),Vector3(6.7+14.4*cos(b),4.6+6.6*sin(b),z),.75,STEEL)
+
+func _district(v: int) -> void:
+	for i in 5:
+		var z := -24.-i*51
+		var f := Transform3D(Basis.IDENTITY,Vector3(-32.,0,z))
+		_downtown(f,v,i,5)
+		if i%2 == v%2:
+			var left := Transform3D(Basis(Vector3.UP,PI),Vector3(29,0,z))
+			_downtown(left,v,i,6)
+	# Elevated ramp traces a continuous flyover outside the driving envelope.
+	for i in 13:
+		var z := -i*20.-10
+		var a := PI*(i+.5)/13
+		var x := 29.+12*sin(a)*sin(a)
+		var y := 2.2+6.2*sin(a)*sin(a)
+		_item(0,Transform3D.IDENTITY,Vector3(x,y,z),Vector3(6.5,.78,20.45),STEEL,-.15*sin(2*a))
+		_box_at(Vector3(x-3.16,y+.62,z),Vector3(.26,.6,20.45),CREAM)
+		if i%3==1:
+			_box_at(Vector3(x,y*.5,z),Vector3(1.8,y,2.2),CREAM)
+
+func _marina(v: int) -> void:
+	for i in 3:
+		var z := -38.-i*85+v*2
+		var x := 50.+posmod(i+v,3)*8.
+		_box_at(Vector3(x,4.3,z),Vector3(28,9.6,44.),[CREAM,STEEL,Color("#cfaba0")][i])
+		_box_at(Vector3(x,9.25,z),Vector3(29,.5,45),STEEL)
+		for j in 6:
+			_box_at(Vector3(x-14.1,5.8,z-17+j*6.2),Vector3(.24,1.3,3.4),GOLD,2)
+		_box_at(Vector3(-44.,-2.65,z),Vector3(24,1.8,3.),STEEL)
+		_box_at(Vector3(-61.-3*i,-3.0,z+8),Vector3(5.4,2.,13.),CREAM,HULL)
+		if (v+i)%3==0:
+			for stack in 7:
+				var tint: Color=[ROSE,BLUE,GOLD,STEEL][(stack+v)%4]
+				_box_at(Vector3(x+21+stack%3*3,1.1+floori(stack/3.)*2.4,z+15),Vector3(2.7,2.25,11.5),tint)
+			continue
+		var crane := Vector3(98+v*4,0,z)
+		for n in 5:
+			var offset := Vector3(-26+n*8,28,0)
+			_bar(crane+offset,crane+offset+Vector3(4,2.2,0),.26,STEEL)
+			_bar(crane+offset+Vector3(4,2.2,0),crane+offset+Vector3(8,0,0),.26,STEEL)
+		_bar(crane+Vector3(-24,30.2,0),crane+Vector3(13,30.2,0),.38,CREAM)
+		for side: float in [-1,1]:
+			_bar(crane+Vector3(9*side,-1,0),crane+Vector3(5*side,27,0),1.4,GOLD)
+		_bar(crane+Vector3(-26,28,0),crane+Vector3(15,28,0),1.35,GOLD)
+		_bar(crane+Vector3(-26,28,0),crane+Vector3(3,39,0),.56,STEEL)
+		_bar(crane+Vector3(3,39,0),crane+Vector3(15,28,0),.70,GOLD)
+		_bar(crane+Vector3(-20,28,0),crane+Vector3(-20,14,0),.22,STEEL)
+		_box_at(crane+Vector3(-20,13,0),Vector3(6,2.4,2.5),ROSE)
+		_box_at(crane+Vector3(3,39,0),Vector3(.55,.55,.55),ROSE,FLASH)
+
+
+func begin(seed_value: int, director: Callable = Callable(), budget: PerformanceManager = null) -> void:
+	street_seed = seed_value
+	itinerary.reset(seed_value,director)
+	for tile in tiles:
+		tile.set_meta("index",-2147483648)
+	last_cell = -100
+	advance(0,budget)
+
+func _warp(t: Transform3D) -> Transform3D:
+	var pos := t.origin
+	var u := clampf(-pos.z*.1,0,26)
+	var j := mini(25,floori(u))
+	var blend := u-j
+	var a := frame_rows[j]
+	var b := frame_rows[j+1]
+	if pos.x < -5:
+		pos.x -= lerpf(extra[j],extra[j+1],blend)
+	pos.z += u*10
+	var basis := Basis(a.basis.x.lerp(b.basis.x,blend),a.basis.y.lerp(b.basis.y,blend),a.basis.z.lerp(b.basis.z,blend))
+	return Transform3D(basis*t.basis,basis*pos+a.origin.lerp(b.origin,blend))
+
+var warm_index := -2147483648
+var warm_group := 0
+var warm_item := 0
+
+func _begin_slot(slot: int,index: int) -> void:
+	var chapter := itinerary.chapter(index)
+	var mode := chapter.x
+	var tile := tiles[slot]
+	tile.set_meta("index",-2147483648)
+	tile.set_meta("coast",mode==B.COAST)
+	tile.transform = itinerary.anchor(index)
+	var inverse := tile.transform.affine_inverse()
+	for i in 27:
+		var at := (index*26+i)*10.
+		frame_rows[i] = inverse*itinerary.frame(at)
+		extra[i] = itinerary.extension(at)
+	for deck: Deck in decks[slot]:
+		deck.visible = deck.mode==Deck.Surface.ROAD or (deck.mode==Deck.Surface.LAND and mode!=B.BRIDGE) or (deck.mode==Deck.Surface.LINING and mode==B.TUNNEL)
+		if deck.visible:
+			deck.fit(frame_rows,extra)
+	var road: Deck = decks[slot][0]
+	road.set_instance_shader_parameter("entry_extra",extra[0])
+	road.set_instance_shader_parameter("exit_extra",extra[26])
+
+func _fill_group(slot: int,mode: int,kit: Array,g: int,start: int,stop: int) -> void:
+	var group: MultiMesh = fleets[slot][g]
+	var entries: Array = kit[g]
+	if stop>start:
+		var data: PackedFloat32Array = buffers[slot][g]
+		for n in range(start,stop):
+			var item: Array = entries[n]
+			var source: Transform3D=item[0]
+			var t := _warp(source)
+			# Fit long diagonal cables to both anchor points on the bent deck.
+			if mode==B.BRIDGE and absf(source.basis.y.z)>12.:
+				var foot := _warp(Transform3D(Basis.IDENTITY,source.origin-source.basis.y*.5)).origin
+				var head := _warp(Transform3D(Basis.IDENTITY,source.origin+source.basis.y*.5)).origin
+				var axis := head-foot
+				t=Transform3D(Basis(Quaternion(Vector3.UP,axis.normalized())).scaled_local(Vector3(source.basis.x.length(),axis.length(),source.basis.z.length())),(foot+head)*.5)
+			var c: Color = item[1]
+			var j := n*16
+			for k in 3:
+				data[j]=t.basis.x[k]
+				data[j+1]=t.basis.y[k]
+				data[j+2]=t.basis.z[k]
+				data[j+3]=t.origin[k]
+				j+=4
+			data[j]=c.r
+			data[j+1]=c.g
+			data[j+2]=c.b
+			data[j+3]=c.a
+		if stop==entries.size():
+			group.buffer=data
+	if stop==entries.size():
+		group.visible_instance_count=entries.size()
+
+func _finish_slot(slot: int,index: int) -> void:
+	var chapter := itinerary.chapter(index)
+	var mode := chapter.x
+	var variant := itinerary.variant(index)
+	var tile := tiles[slot]
+	tile.set_meta("index",index)
+	for hotel: MeshInstance3D in hotel_slots[slot]:
+		hotel.visible = mode==B.COAST
+	if mode==B.COAST:
+		_dress_street(slot,index,0,0)
+		for hotel: MeshInstance3D in hotel_slots[slot]:
+			hotel.transform = _warp(hotel.transform)
+		for v in 3:
+			for n in PALM_ROWS:
+				palm_slots[slot][v][n] = tile.transform*_warp(palm_kits[variant][v][n])
+	var next := itinerary.chapter(chapter.y+chapter.z)
+	var remaining := chapter.y+chapter.z-index
+	var board: Label3D = boards[slot]
+	var distance := 130.
+	var title := ""
+	if remaining==4 and next.x==B.TUNNEL:
+		distance=240.
+		title="TUNNEL AHEAD   •   800 M"
+	elif remaining==1:
+		title=Journey.NAMES[next.x]+"   ↑"
+	elif mode==B.CITY and index%2==0:
+		title=signs[posmod(floori(index*.5),4)]+"   ↗"
+	elif index==chapter.y:
+		title=Journey.NAMES[mode]
+	board.visible = not title.is_empty()
+	if board.visible:
+		board.text=title
+		board.transform=_warp(Transform3D(Basis.IDENTITY,Vector3(0,8.2,-distance)))
+
+func _refit(slot: int,index: int) -> void:
+	warm_index=-2147483648
+	_begin_slot(slot,index)
+	var mode := itinerary.chapter(index).x
+	var kit: Array=kits[mode*4+itinerary.variant(index)]
+	for g in shapes.size():
+		_fill_group(slot,mode,kit,g,0,kit[g].size())
+	_finish_slot(slot,index)
+
+func _warm_next(index: int) -> void:
+	var slot := posmod(index,tiles.size())
+	if tiles[slot].visible or tiles[slot].get_meta("index",-2147483648)==index:
+		return
+	if warm_index!=index:
+		_begin_slot(slot,index)
+		warm_index=index
+		warm_group=0
+		warm_item=0
+		return
+	var mode := itinerary.chapter(index).x
+	var kit: Array=kits[mode*4+itinerary.variant(index)]
+	var count: int=kit[warm_group].size()
+	var end := mini(count,warm_item+64)
+	_fill_group(slot,mode,kit,warm_group,warm_item,end)
+	warm_item=end
+	if end==count:
+		warm_item=0
+		warm_group+=1
+		if warm_group==shapes.size():
+			_finish_slot(slot,index)
+			warm_index=-2147483648
+
+func advance(station: float,budget: PerformanceManager=null) -> void:
+	var cell := floori(station/Route.LENGTH)
+	var reach := 4 if low else (6 if _mobile_view else 9)
+	if budget:
+		reach=mini(reach,budget.ahead())
+	if cell==last_cell and reach==_budget_tier:
+		_warm_next(cell+reach+1)
+		return
+	last_cell=cell
+	_budget_tier=reach
+	active_segments=0
+	var counts := PackedInt32Array([0,0,0])
+	var palm_reach := 2 if low else (3 if _mobile_view else 5)
+	for i in tiles.size():
+		var index := cell-2+posmod(i-cell+2,tiles.size())
+		var tile := tiles[i]
+		tile.visible=index<=cell+reach
+		if not tile.visible:
+			continue
+		active_segments+=1
+		if tile.get_meta("index",-2147483648)!=index:
+			_refit(i,index)
+		if index<=cell+palm_reach and tile.get_meta("coast",false):
+			for v in 3:
+				for t: Transform3D in palm_slots[i][v]:
+					palm_groups[v].set_instance_transform(counts[v],t)
+					counts[v]+=1
+	for v in 3:
+		palm_groups[v].visible_instance_count=counts[v]

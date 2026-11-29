@@ -36,6 +36,9 @@ var _hidden_fixed: Array[Node3D] = []
 
 const Miami = preload("res://miami_coast.gd")
 var miami := false
+const Voyage = preload("res://miami_voyage.gd")
+var _miami_fixed: Miami
+var _miami_voyage: Voyage
 var _miami_pool: Miami
 var _wangan_pool: SegmentPool
 var _home_environment: Environment
@@ -62,10 +65,16 @@ func select_route(infinite: bool, session_seed: int = 0, director: Callable = Ca
 	endless_budget = budget
 	route_length = Miami.FINISH if miami else _stations[-1]
 	if streamed:
-		if miami and not _miami_pool:
-			_miami_pool = Miami.new()
-			add_child(_miami_pool)
-			_miami_pool.prepare(self)
+		if miami:
+			if infinite and not _miami_voyage:
+				_miami_voyage = Voyage.new()
+				add_child(_miami_voyage)
+				_miami_voyage.prepare(self)
+			elif not infinite and not _miami_fixed:
+				_miami_fixed = Miami.new()
+				add_child(_miami_fixed)
+				_miami_fixed.prepare(self)
+			_miami_pool = _miami_voyage if infinite else _miami_fixed
 		elif not miami and not _wangan_pool:
 			_wangan_pool = SegmentPool.new()
 			add_child(_wangan_pool)
@@ -91,6 +100,11 @@ func select_route(infinite: bool, session_seed: int = 0, director: Callable = Ca
 	if was_streamed or map_changed:
 		if not _profile_options.is_empty():
 			apply_night_profile(_profile_options)
+
+func road_edge(at: float, side: float) -> float:
+	if side < 0 and endless and miami:
+		return 5.96 + _miami_voyage.itinerary.extension(station_origin+at)
+	return 5.96 if side < 0 else 6.48
 
 func stream_at(local_station: float) -> void:
 	segment_pool.advance(station_origin + local_station, endless_budget)
@@ -126,6 +140,8 @@ var _night_rim: DirectionalLight3D
 var _pc_probes: Array[ReflectionProbe] = []
 var _pc_capture_cells := PackedInt64Array([-1,-1])
 var _pc_ultra := false
+var _voyage_sky: Sky
+var _sky_step := -1
 var _miami_sky: Sky
 var _pc_sky: Sky
 var _harbour_sky: Sky
@@ -336,8 +352,11 @@ func update_visuals(station: float, speed: float, running: bool, cockpit: bool) 
 		_position_pc_probes(station)
 		if endless:
 			segment_pool.update_near_lighting(station_origin + station)
-	if endless and not miami and _night_environment:
-		_update_ambiance(station_origin + station)
+	if endless and _night_environment:
+		if miami:
+			_update_miami_ambiance(station_origin+station)
+		else:
+			_update_ambiance(station_origin + station)
 	if _infrastructure and not miami and not endless and _night_profile < 0:
 		_infrastructure.update_lights(self, station if visible else -100.0)
 	if visible and _street_light_shadows and not endless:
@@ -364,6 +383,30 @@ func _position_pc_probes(station: float) -> void:
 		var probe := _pc_probes[slot]
 		probe.position = point_at(local_at, 6.7) + Vector3.UP * 3.4
 		_pc_capture_cells[slot] = index
+
+const SECTOR_BRIGHTNESS := [1.0,.96,.57,.89,.49]
+const SECTOR_FOG := [Color("#d9a4bd"),Color("#bea7cf"),Color("#738099"),Color("#ceabc4"),Color("#85759d")]
+
+func _update_miami_ambiance(at: float) -> void:
+	var sample := floori(at*.25)
+	if sample==_previous_ambiance_sample:
+		return
+	_previous_ambiance_sample=sample
+	var journey := _miami_voyage.itinerary
+	var ch := journey.chapter(floori(at/Route.LENGTH))
+	var previous := journey.chapter(ch.y-1).x
+	var blend := smoothstep(0,130,at-ch.y*Route.LENGTH)
+	var scale_factor := lerpf(SECTOR_BRIGHTNESS[previous],SECTOR_BRIGHTNESS[ch.x],blend)
+	var env := _night_environment.environment
+	var dusk := lerpf(.98 if previous==Voyage.B.PORT else 0.,.98 if ch.x==Voyage.B.PORT else 0.,smoothstep(0,400,at-ch.y*Route.LENGTH))
+	var step := roundi(dusk*40)
+	if step!=_sky_step and _voyage_sky:
+		_sky_step=step
+		_voyage_sky.sky_material.set_shader_parameter("nightfall",step*.025)
+	env.fog_light_color=SECTOR_FOG[previous].lerp(SECTOR_FOG[ch.x],blend)
+	env.background_energy_multiplier=.82*scale_factor
+	env.ambient_light_energy=.72*lerpf(.81,1.,scale_factor)
+	_night_key.light_energy=.67*scale_factor
 
 func _update_ambiance(at: float) -> void:
 	# Smooth the transition on both sides of a joint and avoid reapplying
@@ -453,7 +496,12 @@ func apply_night_profile(options: Dictionary) -> void:
 			sky_mat.shader = preload("res://miami_sky.gdshader")
 			sky_mat.set_shader_parameter("wisps",preload("res://assets/environment/miami/sunset_clouds.png"))
 			_miami_sky.sky_material = sky_mat
-		env.sky = _miami_sky
+		if endless and not _voyage_sky:
+			_voyage_sky = _miami_sky.duplicate()
+			_voyage_sky.sky_material = _miami_sky.sky_material.duplicate()
+			_voyage_sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+		_sky_step=-1
+		env.sky = _voyage_sky if endless else _miami_sky
 		env.background_mode = Environment.BG_SKY
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY

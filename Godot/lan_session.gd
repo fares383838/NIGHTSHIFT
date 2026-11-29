@@ -20,7 +20,7 @@ const FOG := 1 << 3
 const PARKING := 1 << 4
 
 const _LIGHT_MASK := BRAKE | HIGH_BEAMS | REVERSE | FOG | PARKING
-const PROTOCOL := 4
+const PROTOCOL := 5
 const CAPACITY := 2
 const _SERVER_ID := 1
 const _SEND_INTERVAL := 0.05

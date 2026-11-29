@@ -14,7 +14,8 @@ func _run() -> void:
 	game.smoke = true
 	game._select_car(0)
 	if hosting:
-		game._host_lan()
+		game.miami_selected = "--miami-voyage" in OS.get_cmdline_user_args()
+		game._host_lan("QA", "", game.miami_selected)
 		if not await _wait_for(func() -> bool: return game.lan.is_ready(), "client ready"):
 			return
 		game._request_lan_drive()
@@ -25,6 +26,17 @@ func _run() -> void:
 	if not await _wait_for(car_visible, "remote car visible"):
 		return
 	assert(game.state == "running" and not game.traffic_enabled)
+	if "--miami-voyage" in OS.get_cmdline_user_args():
+		if not game.world.miami or not game.world.endless:
+			push_error("Wrong LAN route")
+			quit(1)
+			return
+		var fingerprint := PackedInt32Array()
+		for i in range(64):
+			var journey=game.world.segment_pool.itinerary
+			fingerprint.append(journey.chapter(i).x*8+journey.variant(i))
+			fingerprint.append(roundi(journey.frame(i*260.).origin.x*100.))
+		print("MIAMI_LAN seed=",game.lan.route_seed," route=",hash(fingerprint))
 	var initial: Vector3 = game._remote_car.global_position
 	_key(KEY_Z, true)
 	_key(KEY_E, true)

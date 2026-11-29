@@ -34,6 +34,7 @@ var _charged_boost := 0.0
 var _turbo_cooldown := 0.0
 
 func _exit_tree() -> void:
+	set_tunnel(false)
 	for player in players:
 		player.stop()
 		player.stream = null
@@ -153,7 +154,33 @@ func play_passby(side_offset_m: float, relative_speed_mps: float, car_code: Stri
 	road.play_passby(side_offset_m, relative_speed_mps, bank[1] as AudioStreamWAV, cockpit)
 
 
+var _echo_slot := -1
+var _in_tunnel := false
+func set_tunnel(active: bool) -> void:
+	if active==_in_tunnel:
+		return
+	_in_tunnel=active
+	var bus := AudioServer.get_bus_index(BUSES.ENGINE)
+	if bus<0:
+		return
+	if _echo_slot<0:
+		for i in AudioServer.get_bus_effect_count(bus):
+			if AudioServer.get_bus_effect(bus,i).resource_name=="Miami tunnel":
+				_echo_slot=i
+				break
+		if _echo_slot<0:
+			var reverb := AudioEffectReverb.new()
+			reverb.resource_name="Miami tunnel"
+			reverb.room_size=.62
+			reverb.damping=.72
+			reverb.wet=.11
+			reverb.dry=.94
+			_echo_slot=AudioServer.get_bus_effect_count(bus)
+			AudioServer.add_bus_effect(bus,reverb)
+	AudioServer.set_bus_effect_enabled(bus,_echo_slot,active)
+
 func reset_run() -> void:
+	set_tunnel(false)
 	level = 0.0
 	_last_gear = 0
 	_was_shifting = false

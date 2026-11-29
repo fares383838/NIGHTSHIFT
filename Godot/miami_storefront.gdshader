@@ -20,5 +20,5 @@ void fragment(){
 	room=mix(room,vec3(.08,.092,.082),counter*.75+cord*.2);
 	ALBEDO=mix(room,COLOR.rgb,.17);
 	EMISSION=.37*room+pendant*vec3(1.08,.57,.21);
-	METALLIC=.18; ROUGHNESS=.24; SPECULAR=.48;
+	METALLIC=.10; ROUGHNESS=.37; SPECULAR=.29;
 }

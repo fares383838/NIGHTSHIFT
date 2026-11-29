@@ -78,7 +78,8 @@ func _init(model: Node3D, body: Node3D, car_info: Dictionary) -> void:
 			var glass := StandardMaterial3D.new()
 			glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			glass.albedo_color = Color(0.29, 0.34, 0.39, 0.045)
-			glass.roughness = 0.21
+			glass.roughness = 0.43
+			glass.metallic_specular = 0.20
 			glass.cull_mode = BaseMaterial3D.CULL_DISABLED
 			for part: MeshInstance3D in _body.find_children("Glazing*", "MeshInstance3D", true, false):
 				_windows.append({"mesh":part, "surface":0, "outside":part.get_surface_override_material(0), "inside":glass})
@@ -107,6 +108,9 @@ func _init(model: Node3D, body: Node3D, car_info: Dictionary) -> void:
 			inside.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			inside.albedo_color = Color(0.26, 0.32, 0.36, 0.09)
 			inside.cull_mode = BaseMaterial3D.CULL_DISABLED
+			inside.roughness = 0.43
+			inside.metallic_specular = 0.20
+			inside.clearcoat_enabled = false
 			_windows.append({"mesh": part, "surface": surface, "outside": outside, "inside": inside})
 	_finish_trim()
 	_build_cluster()

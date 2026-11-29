@@ -429,19 +429,19 @@ func apply_night_profile(options: Dictionary) -> void:
 			probe.name = "PortReflection%d" % index
 			probe.size = Vector3(260,68,260)
 			probe.max_distance = 1400.0
-			probe.intensity = 0.84
 			probe.enable_shadows = false
 			probe.update_mode = ReflectionProbe.UPDATE_ONCE
 			add_child(probe)
 			_pc_probes.append(probe)
 	for probe in _pc_probes:
 		probe.visible = _pc_ultra
+		probe.intensity = 0.30 if miami else 0.46
 		# The ocean reflects the open sky across its whole surface.
 		probe.reflection_mask = (0xfffff ^ Miami.SEA_LAYER) if miami else 0xfffff
 	_pc_capture_cells.fill(-1)
 	_night_rim.visible = not mobile
 	_night_key.light_color = Color("#ffe3bd") if mobile else Color("#ffe3c4")
-	_night_key.light_specular = 0.70 if mobile else 0.11
+	_night_key.light_specular = 0.30 if mobile else 0.11
 	_night_key.light_energy = 0.76 if mobile else 0.27
 	_night_rim.light_energy = 0.56 if mobile else 0.21
 	preload("res://render_quality.gd").apply(_night_environment.environment, _night_key, options)
@@ -455,16 +455,16 @@ func apply_night_profile(options: Dictionary) -> void:
 			_miami_sky.sky_material = sky_mat
 		env.sky = _miami_sky
 		env.background_mode = Environment.BG_SKY
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 		env.background_energy_multiplier = .82
-		env.tonemap_exposure = .94
-		env.glow_intensity = minf(env.glow_intensity,.55)
-		env.glow_hdr_scale = .84
-		env.glow_hdr_threshold = 1.25
-		env.glow_bloom = 0.0
-		env.ambient_light_sky_contribution = .78
-		env.ambient_light_energy = .76
+		env.tonemap_exposure = 0.84
+		env.glow_intensity = minf(env.glow_intensity, 0.18)
+		env.glow_hdr_threshold = 1.85
+		env.ambient_light_color = Color("#dbc0cd")
+		env.ambient_light_sky_contribution = 0.38
+		env.ambient_light_energy = 0.69
+		env.fog_sun_scatter = 0.11
 		env.fog_light_color = Color("#d9a4bd")
 		env.fog_depth_begin = 150.0
 		env.fog_depth_end = 1460.0 if mobile else 2350.0
@@ -473,8 +473,8 @@ func apply_night_profile(options: Dictionary) -> void:
 		env.volumetric_fog_albedo = Color("#e3bfce")
 		_night_key.basis = Basis.looking_at(Vector3(.42,-.104,.902),Vector3.UP)
 		_night_key.light_color = Color("#ffcf9a")
-		_night_key.light_energy = 1.05
-		_night_key.light_specular = .55
+		_night_key.light_energy = 0.67
+		_night_key.light_specular = 0.22
 		_night_rim.visible = false
 		_miami_pool.low = int(options.get("mobile_profile",-1)) == 0
 		_miami_pool.set_mobile_material(mobile)

@@ -325,24 +325,24 @@ void fragment() {
 		}
 		normal_xy = mix(normal_xy, ripple, water * mix(0.82, 1.0, submersion));
 	}
-	float asphalt_roughness = clamp(0.74 - wet * 0.45 - track * 0.024 + repairs * 0.07
+	float asphalt_roughness = clamp(0.79 - wet * 0.34 - track * 0.024 + repairs * 0.07
 		+ (1.0 - repair_tint) * 0.20 + aggregate_finish + crack_edge * 0.10 - fracture * 0.05,
 		mobile ? 0.33 : 0.24, 0.86);
 	asphalt_roughness = mix(asphalt_roughness, 0.22 + 0.14 * (1.0 - wet), cut_seal);
-	float water_roughness = mix(0.099, 0.040, submersion) + rain_ripples * 0.016 * (1.0 - covered);
+	float water_roughness = mix(0.21, 0.14, submersion) + rain_ripples * 0.016 * (1.0 - covered);
 	// A single reflected ray cannot encode unresolved ripple variance at the horizon.
 	// Widen the lobe gradually while keeping the standing water reflective at range.
 	float unresolved_water = smoothstep(0.13, 1.10, pixel_span);
 	water_roughness = sqrt(water_roughness * water_roughness + unresolved_water * 0.017);
 	// Residual film also polishes the wheel tracks between standing puddles.
 	float track_film = mobile ? 0.0 : wet * (0.28 + 0.55 * track);
-	float sealed_roughness = mix(asphalt_roughness, 0.18 + 0.11 * patch, track_film);
+	float sealed_roughness = mix(asphalt_roughness, 0.32 + 0.12 * patch, track_film);
 	ROUGHNESS = mix(sealed_roughness, water_roughness, water);
 	// Pure water is dielectric (IOR ~1.33). The environment supplies the Fresnel
 	// response and off-screen radiance; the opaque pass also receives native SSR.
-	SPECULAR = mix(mix(0.39, 0.54, wet), 0.50, water);
-	CLEARCOAT = mix(wet * (mobile ? 0.24 : 0.42), 0.81, water);
-	CLEARCOAT_ROUGHNESS = mix(mix(0.34, 0.21, wet), water_roughness * 0.86, water);
+	SPECULAR = mix(mix(0.29, 0.37, wet), 0.35, water);
+	CLEARCOAT = mix(wet * (mobile ? 0.15 : 0.26), 0.43, water);
+	CLEARCOAT_ROUGHNESS = mix(mix(0.42, 0.32, wet), water_roughness, water);
 
 	if (lane_markings) {
 		vec2 markings = marking_coverage(meters, footprint, open_side, weather);
@@ -356,8 +356,8 @@ void fragment() {
 			vec3 pigment = mix(white_marking.rgb, yellow_marking.rgb, markings.y / painted);
 			pigment *= 1.0 - film;
 			ALBEDO = mix(ALBEDO, pigment, reflecting_pigment);
-			ROUGHNESS = mix(ROUGHNESS, 0.48 - wet * 0.18, reflecting_pigment * (1.0 - water * 0.58));
-			SPECULAR = mix(SPECULAR, 0.52, reflecting_pigment);
+			ROUGHNESS = mix(ROUGHNESS, 0.53 - wet * 0.13, reflecting_pigment * (1.0 - water * 0.58));
+			SPECULAR = mix(SPECULAR, 0.36, reflecting_pigment);
 			AO = mix(AO, 0.96, reflecting_pigment * 0.74);
 			normal_xy *= 1.0 - reflecting_pigment * (1.0 - water) * 0.70;
 		}

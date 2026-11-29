@@ -22,5 +22,9 @@ void sky(){
 	cloud+=vec3(.73,.32,.095)*warm*(1.-smoothstep(.49,.68,mass));
 	air=mix(air,cloud,coverage*.86);
 	float haze=pow(sun,78.)*(1.-.76*coverage);
-	COLOR=air+vec3(.98,.44,.12)*haze+vec3(4.,2.1,.77)*smoothstep(.99977,.99994,sun)*(1.-.87*coverage);
+	COLOR=air+vec3(.42,.18,.06)*haze+vec3(1.48,.72,.29)*smoothstep(.99977,.99994,sun)*(1.-.87*coverage);
+	// The radiance map lights the scene without mirroring the full sky brightness.
+	if (AT_CUBEMAP_PASS) {
+		COLOR *= 0.55;
+	}
 }

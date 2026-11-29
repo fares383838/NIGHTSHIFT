@@ -33,6 +33,10 @@ func run() -> void:
 			var pool = game.world.segment_pool
 			assert(pool.visible and pool.finish.visible != infinite)
 			verify_palms(pool)
+			var env: Environment = game.world.get_world_3d().environment
+			assert(env.tonemap_mode == Environment.TONE_MAPPER_ACES)
+			assert(env.glow_hdr_threshold >= 1.8 and env.glow_intensity <= 0.2)
+			assert(game.world._night_key.light_specular < 0.25)
 			if index == 0:
 				verify_streetscape(pool)
 			assert(game.world.route_length == 4680.0)
@@ -43,10 +47,12 @@ func run() -> void:
 			game.camera_mode = game.CAMERA_COCKPIT
 			game._follow_camera(0,true)
 			assert(game.cockpit._inside)
-			if index==0 and not shots.is_empty():
-				await shot(shots[0],"Cockpit")
+			if index < 3 and not shots.is_empty():
+				await shot(shots[0],"Cockpit-%d" % index)
 				game.camera_mode=0
 				game._follow_camera(0,true)
+				await shot(shots[0],"Exterieur-%d" % index)
+			if index==0 and not shots.is_empty():
 				await shot(shots[0],"Course")
 				game._pause()
 				game.ui.photo.open()
@@ -85,6 +91,7 @@ func run() -> void:
 	game.set_solo_route(false)
 	game._start_from_menu()
 	assert(not game.world.miami and game.world.has_finish())
+	assert(game.world.get_world_3d().environment.glow_hdr_threshold > 1.0)
 	print("MIAMI_QA_OK")
 	quit()
 

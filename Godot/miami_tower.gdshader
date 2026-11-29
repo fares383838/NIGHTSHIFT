@@ -23,6 +23,7 @@ void fragment(){
 	float sill=1.-smoothstep(.10,.16,p.y);
 	vec3 tint=mix(vec3(.042,.115,.17),vec3(.24,.18,.28),room)*COLOR.rgb;
 	ALBEDO=mix(vec3(.13,.15,.19),tint*(.8+.32*blinds),glass);
-	METALLIC=mix(.28,.42,glass); ROUGHNESS=mix(.53,.24+.10*room,glass);
+	METALLIC=mix(.16,.25,glass); ROUGHNESS=mix(.60,.37+.10*room,glass);
+	SPECULAR=mix(.23,.32,glass);
 	EMISSION=glass*(1.-sill)*lit*mix(vec3(.7,.40,.22),vec3(.78,.61,.47),room);
 }

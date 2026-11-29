@@ -68,10 +68,10 @@ void fragment() {
 	}
 
 	ALBEDO = mix(pigment, pearl, grazing) + flake * pearl_color.rgb * 0.018;
-	METALLIC = clamp((port_finish ? 0.43 + flake * 0.34 : 0.32 + flake * 0.39), 0.0, 1.0);
-	ROUGHNESS = (port_finish ? 0.21 : 0.24) + (peel - 0.5) * 0.037 * peel_detail - flake * 0.08;
-	SPECULAR = 0.56 + flake * 0.15;
-	CLEARCOAT = 0.98;
-	CLEARCOAT_ROUGHNESS = (port_finish ? 0.065 + 0.035 * (1.0 - facing) : 0.09) + (peel - 0.5) * 0.021 * peel_detail;
+	METALLIC = clamp((port_finish ? 0.30 + flake * 0.24 : 0.23 + flake * 0.28), 0.0, 1.0);
+	ROUGHNESS = (port_finish ? 0.30 : 0.33) + (peel - 0.5) * 0.037 * peel_detail - flake * 0.055;
+	SPECULAR = 0.35 + flake * 0.11;
+	CLEARCOAT = 0.58;
+	CLEARCOAT_ROUGHNESS = (port_finish ? 0.16 + 0.04 * (1.0 - facing) : 0.19) + (peel - 0.5) * 0.021 * peel_detail;
 	AO = mix(0.45, 1.0, dot(texture(ao_texture, uv), ao_channel));
 }

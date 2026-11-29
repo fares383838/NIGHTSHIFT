@@ -46,14 +46,15 @@ func prepare(world) -> void:
 	round_mesh.radial_segments = 16
 	var solid := StandardMaterial3D.new()
 	solid.vertex_color_use_as_albedo = true
-	solid.roughness = 0.53
+	solid.roughness = 0.66
+	solid.metallic_specular = 0.26
 	box.material = solid
 	round_mesh.material = solid
 	var neon := BoxMesh.new()
 	neon.size = Vector3.ONE
 	var lit := ShaderMaterial.new()
 	var shader := Shader.new()
-	shader.code = "shader_type spatial; void fragment(){ ALBEDO=COLOR.rgb*.55; EMISSION=COLOR.rgb*2.75; ROUGHNESS=.25; }"
+	shader.code = "shader_type spatial; void fragment(){ ALBEDO=COLOR.rgb*.55; EMISSION=COLOR.rgb*2.25; ROUGHNESS=.50; SPECULAR=.20; }"
 	lit.shader = shader
 	neon.material = lit
 	var facade := BoxMesh.new()
@@ -74,6 +75,10 @@ func prepare(world) -> void:
 				mesh.surface_set_material(surface,lit)
 			elif material.resource_name == "storefront":
 				mesh.surface_set_material(surface,shop)
+			elif material is StandardMaterial3D and material.resource_name in ["glass", "metal"]:
+				material.roughness = maxf(material.roughness, 0.36)
+				material.metallic_specular = 0.28
+				material.metallic *= 0.68
 		shapes.append(mesh)
 	modules.free()
 	shapes.append(_plant_clump(true))

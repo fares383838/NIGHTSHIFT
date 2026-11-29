@@ -103,7 +103,7 @@ void fragment() {
 	vec3 average_emission = mix(warm, neutral, 0.36 + building * 0.25) * average_window * (0.32 + building * 0.10);
 	vec3 resolved_emission = room_color * (lit * (0.52 + section * 2.3) * mix(0.59, inside, room_detail));
 	EMISSION = mix(average_emission, resolved_emission, room_detail);
-	ROUGHNESS = mix(0.76, 0.28, glazing_coverage);
-	SPECULAR = mix(0.25, 0.56, glazing_coverage);
-	METALLIC = 0.13 * glazing_coverage;
+	ROUGHNESS = mix(0.76, 0.40, glazing_coverage);
+	SPECULAR = mix(0.25, 0.35, glazing_coverage);
+	METALLIC = 0.08 * glazing_coverage;
 }

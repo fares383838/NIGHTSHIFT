@@ -11,10 +11,10 @@ void fragment() {
 	vec2 uv = UV * uv_scale + uv_offset;
 	vec3 pigment = base_color.rgb * texture(albedo_texture,uv).rgb;
 	ALBEDO = max(vec3(0.002),pigment)*0.72;
-	METALLIC = 0.48;
-	ROUGHNESS = 0.22;
-	SPECULAR = 0.66;
-	CLEARCOAT = 0.96;
-	CLEARCOAT_ROUGHNESS = 0.12;
+	METALLIC = 0.30;
+	ROUGHNESS = 0.32;
+	SPECULAR = 0.37;
+	CLEARCOAT = 0.54;
+	CLEARCOAT_ROUGHNESS = 0.21;
 	AO = mix(0.52,1.0,dot(texture(ao_texture,uv),ao_channel));
 }

@@ -1,4 +1,5 @@
 shader_type spatial;
+render_mode specular_disabled;
 varying vec2 sea;
 void vertex(){sea=(MODEL_MATRIX*vec4(VERTEX,1.)).xz;}
 void fragment(){
@@ -11,6 +12,6 @@ void fragment(){
 	vec3 look=normalize(CAMERA_POSITION_WORLD-vec3(sea.x,-3.8,sea.y));
 	float band=pow(max(dot(normalize(look.xz+vec2(.0001)),normalize(vec2(.42,.902))),0.),28.);
 	float glints=smoothstep(.5,1.32,wave)*band;
-	EMISSION=vec3(.67,.25,.095)*glints;
-	METALLIC=.36; ROUGHNESS=.26; SPECULAR=.64;
+	EMISSION=vec3(.38,.14,.06)*glints;
+	METALLIC=.26; ROUGHNESS=.34; SPECULAR=.34;
 }

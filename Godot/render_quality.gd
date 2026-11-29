@@ -164,17 +164,7 @@ static func apply(environment: Environment, sun: DirectionalLight3D, options: Di
 	environment.ssr_fade_in = 0.07
 	environment.ssr_fade_out = 2.3
 	environment.ssr_depth_tolerance = 0.13 if cinematic else 0.21
-	_apply_glow(environment, options["glow"] == 1, compatibility, mobile, lobby)
-	if cinematic and environment.glow_enabled:
-		environment.glow_bloom = 0.008
-		environment.glow_hdr_threshold = 1.26
-		environment.glow_hdr_scale = 2.08
-		environment.glow_hdr_luminance_cap = 16.0
-		environment.glow_intensity = 0.86
-		environment.glow_strength = 1.20
-		var levels := [0.17, 0.48, 0.41, 0.24, 0.103, 0.032, 0.006]
-		for index in range(levels.size()):
-			environment.set_glow_level(index, levels[index])
+	_apply_glow(environment, options["glow"] == 1, profile, cinematic, lobby)
 	if environment.sky:
 		environment.sky.radiance_size = Sky.RADIANCE_SIZE_512 if cinematic else (Sky.RADIANCE_SIZE_128 if mobile else Sky.RADIANCE_SIZE_256)
 	_apply_fog(environment, options["fog"] == 1, cinematic, mobile, lobby)
@@ -194,10 +184,6 @@ static func apply(environment: Environment, sun: DirectionalLight3D, options: Di
 		environment.fog_sky_affect = 0.10
 		environment.ambient_light_color = Color("#a5b5cc")
 		environment.ambient_light_energy = 0.54
-		environment.glow_intensity = [0.0,0.38,0.55][profile]
-		environment.glow_hdr_threshold = 1.10
-		environment.glow_strength = 0.92
-		environment.glow_bloom = 0.0
 	if sun:
 		sun.shadow_enabled = shadows > 0
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if mobile or shadows == 1 else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -207,20 +193,19 @@ static func apply(environment: Environment, sun: DirectionalLight3D, options: Di
 			sun.light_volumetric_fog_energy = 0.65
 
 
-static func _apply_glow(environment: Environment, enabled: bool, compatibility: bool, mobile: bool,
-		lobby: bool) -> void:
+static func _apply_glow(environment: Environment, enabled: bool, profile: int, cinematic: bool, lobby: bool) -> void:
 	environment.glow_enabled = enabled
-	environment.glow_bloom = 0.036 if lobby else 0.05
-	environment.glow_hdr_threshold = 0.90 if mobile else (0.95 if compatibility else 1.10)
-	environment.glow_hdr_scale = 2.15
-	environment.glow_hdr_luminance_cap = 8.0
-	environment.glow_strength = 1.20
-	if compatibility:
-		environment.glow_intensity = 0.55 if lobby else 0.72
-		return
-	environment.glow_intensity = 1.55 if mobile else (0.87 if lobby else 1.10)
+	environment.glow_bloom = 0.0
+	environment.glow_hdr_threshold = 1.65
+	environment.glow_hdr_scale = 1.0
+	environment.glow_hdr_luminance_cap = 5.0
+	environment.glow_strength = 0.72
+	environment.glow_intensity = 0.28 if cinematic or lobby else 0.24
+	if profile >= 0:
+		environment.glow_intensity = [0.0, 0.16, 0.22][profile]
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	var levels := [0.17, 0.62, 0.20, 0.0, 0.0, 0.0, 0.0] if mobile else [0.12, 0.50, 0.32, 0.12, 0.04, 0.0, 0.0]
+	# Keep the halo close to the source. Large blur levels wash out whole surfaces.
+	var levels := [0.12, 0.44, 0.17, 0.03, 0.0, 0.0, 0.0]
 	for index in range(levels.size()):
 		environment.set_glow_level(index, levels[index])
 

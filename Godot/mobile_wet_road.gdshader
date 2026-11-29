@@ -61,8 +61,8 @@ void fragment() {
 	float film = wet*(0.18+1.45*flecks)*(0.45+facing*facing);
 	vec3 warm = mix(vec3(1.0,0.39,0.11),vec3(0.80,0.83,1.0),tunnel);
 	ALBEDO = base;
-	ROUGHNESS = mix(0.82,0.19,wet);
-	METALLIC = 0.03;
-	SPECULAR = 0.55;
-	EMISSION = film*(warm*sodium*1.05 + vec3(1.0,0.025,0.009)*(tail_streak(rear_pose,patch-0.5)*brake_gain*0.49 + tail_streak(traffic_pose,patch-0.5)*0.37));
+	ROUGHNESS = mix(0.82,0.34,wet);
+	METALLIC = 0.01;
+	SPECULAR = 0.33;
+	EMISSION = 0.63*film*(warm*sodium*1.05 + vec3(1.0,0.025,0.009)*(tail_streak(rear_pose,patch-0.5)*brake_gain*0.49 + tail_streak(traffic_pose,patch-0.5)*0.37));
 }

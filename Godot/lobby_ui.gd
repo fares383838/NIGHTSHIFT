@@ -17,6 +17,11 @@ var _mission_labels: Dictionary = {}
 var _stats: Dictionary = {}
 var _page_tween: Tween
 var _last_summary: Dictionary = {}
+var wangan_choice: Button
+var course_badge: Label
+var destination: Button
+var fixed_title: Label
+var fixed_detail: Label
 var _last_car := -1
 
 
@@ -80,7 +85,7 @@ func _surface(button: Button, accent := false) -> void:
 
 func _build_header(stage: Control) -> void:
 	place(stage, ui._label("NIGHTSHIFT", 40, ui.WHITE, true), Rect2(46, 26, 224, 52))
-	var version: Label = ui._label("WANGAN  •  YOKOHAMA  //  VER. 0.28.3", 13, MUTED)
+	var version: Label = ui._label("NIGHTSHIFT  //  VER. " + str(ProjectSettings.get_setting("application/config/version")), 13, MUTED)
 	version.tooltip_text = "Version installée · " + str(ProjectSettings.get_setting("application/config/version"))
 	version.mouse_filter = Control.MOUSE_FILTER_PASS
 	place(stage, version, Rect2(48, 72, 235, 20))
@@ -139,13 +144,15 @@ func _build_course(stage: Control) -> void:
 	stage.add_child(page)
 	ui._full(page)
 	ui.pages.append(page)
-	place(page, ui._label("ROUTE B  /  JAPON  •  WANGAN", 17, Color("#76d7e3")), Rect2(48, 149, 395, 26))
-	var kanji: Label = ui._label("湾岸", 62, ui.WHITE)
-	var cjk := SystemFont.new()
-	cjk.font_names = PackedStringArray(["Yu Gothic", "Noto Sans CJK JP", "Hiragino Sans", "sans-serif"])
-	cjk.font_weight = 750
-	kanji.add_theme_font_override("font", cjk)
-	place(page, kanji, Rect2(46, 176, 350, 79))
+	course_badge = ui._label("",17,Color("#a7d7e4"))
+	place(page,course_badge,Rect2(48,148,400,26))
+	wangan_choice = ui._button("WANGAN",_choose_course.bind(false),24,68)
+	place(page,wangan_choice,Rect2(48,183,144,70))
+	destination = ui._button("MIAMI SUNSET",_choose_course.bind(true),21,68)
+	destination.name = "CourseSelector"
+	destination.icon = preload("res://assets/lobby/miami-preview.jpg")
+	destination.add_theme_constant_override("icon_max_width",72)
+	place(page,destination,Rect2(198,183,231,70))
 	var choices := ButtonGroup.new()
 	for i in 2:
 		var infinite := i == 1
@@ -158,9 +165,14 @@ func _build_course(stage: Control) -> void:
 		place(page, button, Rect2(48 + i * 195, 275, 186, 80))
 		var title := "AUTOROUTE INFINIE" if infinite else "CHRONO WANGAN"
 		button.accessibility_name = title
-		place(button, ui._label(title, 20, ui.WHITE), Rect2(12, 8, 166, 24))
+		var heading: Label = ui._label(title,20,ui.WHITE)
+		if not infinite:
+			fixed_title = heading
+		place(button, heading, Rect2(12, 8, 166, 24))
 		var details := "Parcours procédural solo • Conduite\nlibre & poursuites sans fin" if infinite else "3,48 km • Record d’origine, intense\ncontre-la-montre"
 		var desc: Label = ui._label(details, 12, Color("#b6c4d1"))
+		if not infinite:
+			fixed_detail = desc
 		desc.add_theme_constant_override("line_spacing", 0)
 		place(button, desc, Rect2(12, 34, 163, 36))
 	var options: PanelContainer = ui.lobby_card(14, 6)
@@ -346,9 +358,19 @@ func _build_progression(stage: Control) -> void:
 			stats_row.add_child(rule)
 
 
+func _choose_course(florida: bool) -> void:
+	if florida != game.miami_selected:
+		game.toggle_course()
+
+
 func refresh() -> void:
 	if not is_instance_valid(game):
 		return
+	wangan_choice.modulate = Color("#99e9f5") if not game.miami_selected else Color("#aaadb7")
+	destination.modulate = Color("#ffc8e3") if game.miami_selected else Color("#c4bac6")
+	course_badge.text = "FLORIDA • COASTAL HIGHWAY" if game.miami_selected else "ROUTE B  /  JAPON  •  WANGAN"
+	fixed_title.text = "CHRONO MIAMI" if game.miami_selected else "CHRONO WANGAN"
+	fixed_detail.text = "4,68 km • Ocean Drive\nRickenbacker Causeway" if game.miami_selected else "3,48 km • Record d’origine, intense\ncontre-la-montre"
 	var car_changed: bool = _last_car != game.selected
 	if car_changed:
 		_last_car = game.selected

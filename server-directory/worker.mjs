@@ -1,4 +1,4 @@
-const PROTOCOL = 2;
+const PROTOCOL = 3;
 const TTL_MS = 30_000;
 const MAX_ROOMS = 50;
 const MAX_ROOMS_PER_IP = 3;
@@ -88,7 +88,7 @@ export class ServerDirectory {
     const address = request.headers.get("CF-Connecting-IP");
     if (!publicIPv4(address)) return response(422);
     const data = await readMetadata(request);
-    if (!data || data.id !== id || data.protocol !== PROTOCOL ||
+    if (!data || data.id !== id || ![2, PROTOCOL].includes(data.protocol) ||
         typeof data.name !== "string" || !data.name.trim() || [...data.name].length > 32 ||
         /[\u0000-\u001f\u007f]/.test(data.name) || ![1, 2].includes(data.players) ||
         !["private", "driving", "endless"].every(key => typeof data[key] === "boolean")) return response(400);
@@ -102,8 +102,8 @@ export class ServerDirectory {
         "SELECT count(*) AS total, count(CASE WHEN address = ? THEN 1 END) AS from_ip FROM rooms", address).one();
       if (fromIP >= MAX_ROOMS_PER_IP || (!existing && total >= MAX_ROOMS)) return response(429);
     }
-    const metadata = JSON.stringify({ id, protocol: PROTOCOL, name: data.name.trim(), players: data.players,
-      private: data.private, driving: data.driving, endless: data.endless });
+    const metadata = JSON.stringify({ id, protocol: data.protocol, name: data.name.trim(), players: data.players,
+      private: data.private, driving: data.driving, miami: data.miami === true, endless: data.endless });
     this.sql.exec(`INSERT INTO rooms (id, owner, address, metadata, expires) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET owner = excluded.owner, address = excluded.address,
       metadata = excluded.metadata, expires = excluded.expires`, id, owner, address, metadata, now + TTL_MS);

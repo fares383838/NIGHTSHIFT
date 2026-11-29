@@ -19,7 +19,7 @@ const FOG := 1 << 3
 const PARKING := 1 << 4
 
 const _LIGHT_MASK := BRAKE | HIGH_BEAMS | REVERSE | FOG | PARKING
-const PROTOCOL := 2
+const PROTOCOL := 3
 const CAPACITY := 2
 const _SERVER_ID := 1
 const _SEND_INTERVAL := 0.05
@@ -28,6 +28,7 @@ const _TIMEOUT_MS := 15000
 var car_count := 4
 var room_id := ""
 var room_code := ""
+var miami := false
 var endless := false
 var route_seed := 0
 var station := 8.0
@@ -55,7 +56,7 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 
 
-func host(port: int, car_index: int, id := "", code := "", infinite := false, seed := 0) -> Error:
+func host(port: int, car_index: int, id := "", code := "", infinite := false, seed := 0, florida := false) -> Error:
 	if is_active():
 		return ERR_BUSY
 	if not _valid_setup(port, car_index):
@@ -67,6 +68,7 @@ func host(port: int, car_index: int, id := "", code := "", infinite := false, se
 	_hosting = true
 	room_id = id
 	room_code = code
+	miami = florida
 	endless = infinite
 	route_seed = seed
 	_car_index = car_index
@@ -227,6 +229,7 @@ func _clear_session() -> void:
 	_hosting = false
 	room_id = ""
 	room_code = ""
+	miami = false
 	endless = false
 	route_seed = 0
 	station = 8.0
@@ -292,7 +295,7 @@ func _receive_intro(protocol: int, car_index: int, code: String, expected: Strin
 		return
 	_ready_to_drive = true
 	_handshake_deadline = 0
-	_receive_accept.rpc_id(_other_id, _car_index, endless, route_seed)
+	_receive_accept.rpc_id(_other_id, _car_index, endless, route_seed, miami)
 	remote_joined.emit(car_index)
 	session_ready.emit(true)
 	if _driving:
@@ -300,10 +303,11 @@ func _receive_intro(protocol: int, car_index: int, code: String, expected: Strin
 
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_accept(car_index: int, infinite: bool, seed: int) -> void:
+func _receive_accept(car_index: int, infinite: bool, seed: int, florida: bool) -> void:
 	if not _is_partner() or _accepted or car_index < 0 or car_index >= car_count:
 		return
 	_accepted = true
+	miami = florida
 	endless = infinite
 	route_seed = seed
 	_ready_to_drive = true

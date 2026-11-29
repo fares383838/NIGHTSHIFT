@@ -34,43 +34,63 @@ var station_origin := 0.0
 var segment_pool: SegmentPool
 var _hidden_fixed: Array[Node3D] = []
 
-func select_route(infinite: bool, session_seed: int = 0, director: Callable = Callable(), budget: PerformanceManager = null) -> void:
-	_pc_capture_cells.fill(-1)
-	if infinite:
-		if not endless:
-			for item in get_children():
-				if item is Node3D and not item is ReflectionProbe and item != segment_pool and not item is DirectionalLight3D and item.visible:
-					_hidden_fixed.append(item)
-					item.hide()
-		if segment_pool == null:
-			segment_pool = SegmentPool.new()
-			segment_pool.name = "AutorouteInfinie"
-			add_child(segment_pool)
-			segment_pool.prepare(self)
-			segment_pool.enable_near_lighting(_pc_ultra)
-		station_origin = 0.0
-		endless_budget = budget
-		segment_pool.begin(session_seed, director, budget)
-		segment_pool.show()
-		endless = true
-		_previous_ambiance_sample = -1
-		stream_at(0.0)
-	elif endless:
-		endless = false
-		endless_budget = null
-		if _night_environment:
-			_night_environment.environment.ambient_light_energy = _baseline_ambient
-			_night_environment.environment.fog_light_color = _baseline_fog
-			_night_environment.environment.fog_depth_end = _baseline_depth
-			_night_environment.environment.fog_density = _baseline_density
-		station_origin = 0.0
-		_stream_limit = 0.0
+const Miami = preload("res://miami_coast.gd")
+var miami := false
+var _miami_pool: Miami
+var _wangan_pool: SegmentPool
+var _home_environment: Environment
+var _sun_basis: Basis
+var _profile_options := {}
+
+func select_route(infinite: bool, session_seed: int = 0, director: Callable = Callable(), budget: PerformanceManager = null, florida := false) -> void:
+	var streamed := infinite or florida
+	var was_streamed := endless or miami
+	var map_changed := miami != florida
+	if streamed and not was_streamed:
+		for item in get_children():
+			if item is Node3D and item.visible and item != _miami_pool and item != _wangan_pool and not (item is ReflectionProbe or item is DirectionalLight3D or item.get_script() == preload("res://remote_lan_car.gd")):
+				_hidden_fixed.append(item)
+				item.hide()
+	if segment_pool:
 		segment_pool.hide()
-		segment_pool.route.reset(0)
+	endless = infinite
+	miami = florida
+	station_origin = 0.0
+	_stream_limit = 0.0
+	_pc_capture_cells.fill(-1)
+	_previous_ambiance_sample = -1
+	endless_budget = budget
+	route_length = Miami.FINISH if miami else _stations[-1]
+	if streamed:
+		if miami and not _miami_pool:
+			_miami_pool = Miami.new()
+			add_child(_miami_pool)
+			_miami_pool.prepare(self)
+		elif not miami and not _wangan_pool:
+			_wangan_pool = SegmentPool.new()
+			add_child(_wangan_pool)
+			_wangan_pool.prepare(self)
+		segment_pool = _miami_pool if miami else _wangan_pool
+		segment_pool.enable_near_lighting(_pc_ultra)
+		segment_pool.begin(session_seed,director,budget)
+		segment_pool.show()
+		if miami:
+			_miami_pool.finish.visible = not infinite
+			_miami_pool.finish.transform = segment_pool.route.frame(Miami.FINISH)
+		stream_at(0.0)
+	elif was_streamed:
 		for item in _hidden_fixed:
-			item.show()
+			if is_instance_valid(item):
+				item.show()
 		_hidden_fixed.clear()
 		_fixed_halos.visible = _night_profile >= 0
+		segment_pool = _wangan_pool
+	if map_changed and _night_environment:
+		_night_environment.environment = _home_environment.duplicate() if miami else _home_environment
+		_night_key.basis = _sun_basis
+	if was_streamed or map_changed:
+		if not _profile_options.is_empty():
+			apply_night_profile(_profile_options)
 
 func stream_at(local_station: float) -> void:
 	segment_pool.advance(station_origin + local_station, endless_budget)
@@ -78,7 +98,7 @@ func stream_at(local_station: float) -> void:
 	_stream_limit = local_station + 1250.0
 
 func wheel_heights(at: float, offset: float, wheelbase: float, track: float) -> PackedFloat32Array:
-	if not endless:
+	if not endless and not miami:
 		return road_details.wheel_heights(at, offset, wheelbase, track)
 	var heights := PackedFloat32Array([0, 0, 0, 0])
 	var bank: float = segment_pool.route.frame(station_origin + at).basis.x.y
@@ -106,6 +126,7 @@ var _night_rim: DirectionalLight3D
 var _pc_probes: Array[ReflectionProbe] = []
 var _pc_capture_cells := PackedInt64Array([-1,-1])
 var _pc_ultra := false
+var _miami_sky: Sky
 var _pc_sky: Sky
 var _harbour_sky: Sky
 var halo_material := ShaderMaterial.new()
@@ -186,7 +207,7 @@ func _segment(station: float) -> int:
 	return lo
 
 func point_at(station: float, lateral: float = 0.0) -> Vector3:
-	if endless:
+	if endless or miami:
 		var f := segment_pool.route.frame(station_origin + station)
 		return f.origin + f.basis.x * lateral
 	var s := clampf(station, 0.0, route_length)
@@ -197,7 +218,7 @@ func point_at(station: float, lateral: float = 0.0) -> Vector3:
 	return center + heading.cross(Vector3.UP).normalized() * lateral
 
 func tangent_at(station: float) -> Vector3:
-	if endless:
+	if endless or miami:
 		return -segment_pool.route.frame(station_origin + station).basis.z
 	var s := clampf(station, 0.0, route_length)
 	var i := _segment(s)
@@ -287,7 +308,7 @@ func apply_visual_options(options: Dictionary) -> void:
 		_speed_post.profile = mobile_profile
 	_night_profile = mobile_profile
 	_fixed_deck.material_override = _wet_fixed if mobile_view else _asphalt
-	if not endless:
+	if not endless and not miami:
 		_fixed_halos.visible = mobile_view
 	for mat: ShaderMaterial in [_wet_fixed,_wet_infinite]:
 		mat.set_shader_parameter("sheen", [0.56,0.79,0.95][mobile_profile] if mobile_view else 0.0)
@@ -315,9 +336,9 @@ func update_visuals(station: float, speed: float, running: bool, cockpit: bool) 
 		_position_pc_probes(station)
 		if endless:
 			segment_pool.update_near_lighting(station_origin + station)
-	if endless and _night_environment:
+	if endless and not miami and _night_environment:
 		_update_ambiance(station_origin + station)
-	if _infrastructure and not endless and _night_profile < 0:
+	if _infrastructure and not miami and not endless and _night_profile < 0:
 		_infrastructure.update_lights(self, station if visible else -100.0)
 	if visible and _street_light_shadows and not endless:
 		var cell := floori(station / 16.0)
@@ -379,6 +400,8 @@ func install_night_lighting(environment: Environment, key: DirectionalLight3D, r
 	_night_rim.light_color = Color("#9cb7f3")
 	_night_rim.light_specular = 0.32
 	add_child(_night_rim)
+	_home_environment = _night_environment.environment
+	_sun_basis = _night_key.basis
 	_pc_sky = environment.sky
 	if not _mobile and RenderingServer.get_current_rendering_method() == "forward_plus":
 		_pc_sky = Sky.new()
@@ -396,6 +419,7 @@ func install_night_lighting(environment: Environment, key: DirectionalLight3D, r
 	_harbour_sky.sky_material = sky_mat
 
 func apply_night_profile(options: Dictionary) -> void:
+	_profile_options = options
 	var mobile := int(options.get("mobile_profile",-1)) >= 0
 	_night_environment.environment.sky = _harbour_sky if mobile else _pc_sky
 	_pc_ultra = not mobile and not _mobile and RenderingServer.get_current_rendering_method() == "forward_plus" and options["high_end"] == 2
@@ -419,6 +443,38 @@ func apply_night_profile(options: Dictionary) -> void:
 	_night_key.light_energy = 0.76 if mobile else 0.27
 	_night_rim.light_energy = 0.56 if mobile else 0.21
 	preload("res://render_quality.gd").apply(_night_environment.environment, _night_key, options)
+	if miami:
+		var env := _night_environment.environment
+		if not _miami_sky:
+			_miami_sky = Sky.new()
+			var sky_mat := ShaderMaterial.new()
+			sky_mat.shader = preload("res://miami_sky.gdshader")
+			sky_mat.set_shader_parameter("wisps",preload("res://assets/lobby_nebula_dust.png"))
+			_miami_sky.sky_material = sky_mat
+		env.sky = _miami_sky
+		env.background_mode = Environment.BG_SKY
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+		env.background_energy_multiplier = .82
+		env.tonemap_exposure = .94
+		env.glow_intensity = minf(env.glow_intensity,.32)
+		env.glow_hdr_scale = .84
+		env.glow_hdr_threshold = 1.65
+		env.glow_bloom = 0.0
+		env.ambient_light_energy = 0.85
+		env.fog_light_color = Color("#d9a4bd")
+		env.fog_depth_begin = 150.0
+		env.fog_depth_end = 1460.0 if mobile else 2350.0
+		env.volumetric_fog_enabled = _pc_ultra and env.fog_enabled
+		env.volumetric_fog_density = 0.00024
+		env.volumetric_fog_albedo = Color("#e3bfce")
+		_night_key.basis = Basis.looking_at(Vector3(.28,-.075,.957),Vector3.UP)
+		_night_key.light_color = Color("#ffcca0")
+		_night_key.light_energy = 1.05
+		_night_key.light_specular = .92
+		_night_rim.visible = false
+		_miami_pool.low = int(options.get("mobile_profile",-1)) == 0
+		_miami_pool.set_mobile_material(mobile)
 	_baseline_ambient = _night_environment.environment.ambient_light_energy
 	_baseline_fog = _night_environment.environment.fog_light_color
 	_baseline_depth = _night_environment.environment.fog_depth_end

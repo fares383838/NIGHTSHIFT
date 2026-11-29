@@ -129,7 +129,7 @@ func _build_forms(stack: VBoxContainer) -> void:
 	mode = OptionButton.new()
 	mode.add_theme_font_override("font", _ui.game.label_font)
 	mode.add_theme_font_size_override("font_size", 20)
-	mode.add_item("Chrono Wangan")
+	mode.add_item("Chrono")
 	mode.add_item("Autoroute infinie")
 	fields.add_child(mode)
 	private_room = _check("Privé")
@@ -193,6 +193,7 @@ func _check(title: String) -> CheckButton:
 
 
 func open() -> void:
+	mode.set_item_text(0,"Chrono Miami" if _ui.game.miami_selected else "Chrono Wangan")
 	directory.text = _ui.game.server_browser.directory_url
 	dialog.show()
 	_ui.game.server_browser.set_browsing(true)
@@ -252,7 +253,7 @@ func update_rooms() -> void:
 		row.name_label.text = room.name
 		row.detail.text = ("%s · %s%s" % ["LAN" if room.local else "Internet", "En course" if room.driving else "Lobby",
 			" · Privé" if room.private else ""])
-		row.mode_label.text = "Autoroute infinie" if room.endless else "Chrono Wangan"
+		row.mode_label.text = ("Infini" if room.endless else "Chrono") + (" · Miami" if room.get("miami",false) else " · Wangan")
 		row.count.text = "%d/%d" % [room.players, Session.CAPACITY]
 		row.ping.text = "%d ms" % room.ping if room.ping > 0 else "—"
 		row.join.text = "COMPLET" if room.players == Session.CAPACITY else "REJOINDRE"

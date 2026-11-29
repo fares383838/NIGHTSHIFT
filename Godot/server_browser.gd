@@ -221,7 +221,7 @@ func _parse_room(data: Dictionary, address: String, local: bool) -> Dictionary:
 	if typeof(data.get("endless")) != TYPE_BOOL or typeof(data.get("private")) != TYPE_BOOL or typeof(data.get("driving")) != TYPE_BOOL:
 		return {}
 	return {"id": data.id, "name": data.name, "address": address, "local": local,
-		"players": int(data.players), "endless": data.endless, "private": data.private, "driving": data.driving,
+		"players": int(data.players), "miami": data.get("miami",false) == true, "endless": data.endless, "private": data.private, "driving": data.driving,
 		"ping": 0, "expires": Time.get_ticks_msec() + _LOCAL_TTL_MS}
 
 
@@ -231,7 +231,7 @@ func _population() -> int:
 
 func _metadata() -> Dictionary:
 	return {"id": _session.room_id, "name": _name, "protocol": Session.PROTOCOL,
-		"players": _population(), "endless": _session.endless, "private": not _session.room_code.is_empty(),
+		"players": _population(), "miami": _session.miami, "endless": _session.endless, "private": not _session.room_code.is_empty(),
 		"driving": _session.is_driving()}
 
 

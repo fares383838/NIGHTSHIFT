@@ -1,0 +1,86 @@
+extends SceneTree
+
+const Game = preload("res://main.gd")
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func run() -> void:
+	var game := Game.new()
+	root.add_child(game)
+	game.smoke = true
+	game.set_process(false)
+	game.set_physics_process(false)
+	var shots := OS.get_cmdline_user_args()
+	var index := 0
+	var original_key := game._record_key()
+	game.miami_selected = false
+	game.ui.lobby.destination.pressed.emit()
+	assert(game.miami_selected and game._record_key() != original_key)
+	if not shots.is_empty():
+		await shot(shots[0],"Lobby")
+	for car in ["C63","R32","RS3","GT3RS","M5F90"]:
+		for i in game.CAR_DATA.size():
+			if game.CAR_DATA[i].code == car:
+				game._select_car(i)
+		for infinite:bool in [false,true]:
+			if RenderingServer.get_current_rendering_method()=="mobile":
+				game.set_mobile_profile(index%3)
+			game.set_solo_route(infinite)
+			game._start_from_menu()
+			game._advance_intro(game.INTRO_DURATION)
+			assert(game.world.miami and game.world.has_finish() != infinite)
+			var pool = game.world.segment_pool
+			assert(pool.visible and pool.finish.visible != infinite)
+			assert(game.world.route_length == 4680.0)
+			game.held["go"] = true
+			for tick in 45:
+				game._physics_process(1./60.)
+			assert(game.station > 10 and game.traffic_enabled)
+			game.camera_mode = game.CAMERA_COCKPIT
+			game._follow_camera(0,true)
+			assert(game.cockpit._inside)
+			if index==0 and not shots.is_empty():
+				await shot(shots[0],"Cockpit")
+				game.camera_mode=0
+				game._follow_camera(0,true)
+				await shot(shots[0],"Course")
+				game._pause()
+				game.ui.photo.open()
+				game.ui.photo.yaw=-0.44
+				game.ui.photo.tilt.value=9
+				game.ui.photo._place()
+				game.ui.photo.toolbar.hide()
+				game.ui.photo.clean.hide()
+				await shot(shots[0],"Miami")
+				game.camera.position = game.world.point_at(62,-19)+Vector3.UP*6.4
+				game.camera.look_at(game.world.point_at(6,22)+Vector3.UP*6)
+				await shot(shots[0],"Ocean-Drive")
+				game.ui.photo.close()
+				game._resume()
+			if infinite:
+				for station in range(0,13000,130):
+					game.world.stream_at(station)
+					assert(pool.active_segments<=13 and game.world.point_at(station).is_finite())
+			else:
+				game.station=game.world.route_length-0.8
+				game.world.stream_at(game.station)
+				game._reset_dynamics(22)
+				game._physics_process(1./60.)
+				assert(game.state=="finished")
+			game._show_menu()
+			assert(not game.world.miami and not game.world.endless and game.world.route_length<3500)
+			index+=1
+		print("MIAMI_DRIVE_OK ",car)
+	game.toggle_course()
+	game.set_solo_route(false)
+	game._start_from_menu()
+	assert(not game.world.miami and game.world.has_finish())
+	print("MIAMI_QA_OK")
+	quit()
+
+func shot(path:String, title:String) -> void:
+	for i in 10:
+		await RenderingServer.frame_post_draw
+	assert(root.get_texture().get_image().save_png(path.path_join(title+".png"))==OK)
+

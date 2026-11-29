@@ -109,6 +109,7 @@ var vehicle_rig: RefCounted
 var high_beams: HighBeams
 var low_beams: LowBeams
 var lan: LanSession
+var miami_selected := false
 var endless_selected := false
 var tuning: GarageTuning
 var rival := RivalDuel.new()
@@ -233,6 +234,7 @@ func _ready() -> void:
 	if load_error != OK and load_error != ERR_FILE_NOT_FOUND:
 		record.clear()
 		_save_load_error = load_error
+	miami_selected = bool(record.get_value("settings","miami_selected",false))
 	endless_selected = bool(record.get_value("settings", "endless_selected", load_error == ERR_FILE_NOT_FOUND))
 	progression = DriverProgress.new(record)
 	tuning = GarageTuning.new(record)
@@ -333,6 +335,8 @@ func _physics_process(dt: float) -> void:
 		return
 	if world.endless:
 		_stream_endless()
+	elif world.miami:
+		world.stream_at(station)
 	var previous_station := station
 	var previous_lateral := lateral
 	_run_crashed = false
@@ -765,8 +769,15 @@ func change_plate(value: String) -> Error:
 
 func _record_key() -> String:
 	var key := str(CAR_DATA[selected]["code"]) + ("_traffic" if traffic_enabled else "_clear")
-	return key + ("_arcade" if arcade_enabled else "") + ("_pursuit" if pursuit_enabled else "")
+	return ("MIAMI_" if miami_selected else "") + key + ("_arcade" if arcade_enabled else "") + ("_pursuit" if pursuit_enabled else "")
 
+
+func toggle_course() -> void:
+	miami_selected = not miami_selected
+	record.set_value("settings","miami_selected",miami_selected)
+	_save_preferences()
+	ui.lobby.refresh()
+	_refresh_record()
 
 func set_solo_route(infinite: bool) -> void:
 	endless_selected = infinite
@@ -1087,6 +1098,7 @@ func _start(with_intro: bool = false) -> void:
 		return
 	if _settle_progression() != OK:
 		return
+	var florida := lan.miami if _lan_driving else miami_selected
 	var use_brain := endless_selected and not _lan_driving
 	traffic_ai.adaptive = use_brain
 	traffic_ai.far_interval = traffic_ai.CONTROL_STEPS[2]
@@ -1099,15 +1111,15 @@ func _start(with_intro: bool = false) -> void:
 		rival.reset(session_seed ^ 57119)
 		difficulty_brain = DifficultyBrain.new()
 		_apply_endless_budgets()
-		world.select_route(true, session_seed, route_brain.choose, performance_manager)
+		world.select_route(true, session_seed, route_brain.choose, performance_manager, florida)
 	elif _lan_driving and lan.endless:
 		brain_memory = null
 		route_brain = null
 		difficulty_brain = null
 		performance_manager.reset(mobile_profile >= 0, mobile_profile)
-		world.select_route(true, lan.route_seed, Callable(), performance_manager)
+		world.select_route(true, lan.route_seed, Callable(), performance_manager, florida)
 	else:
-		world.select_route(false)
+		world.select_route(false, 305, Callable(), null, florida)
 		brain_memory = null
 		route_brain = null
 		difficulty_brain = null
@@ -2205,7 +2217,7 @@ func _host_lan(room_name := "Salon NIGHTSHIFT", code := "", infinite := false, o
 		ui.set_lan_state("error", "Règle la sauvegarde en attente avant d’ouvrir un salon.")
 		return
 	var id := Crypto.new().generate_random_bytes(16).hex_encode()
-	var result := lan.host(LanSession.PORT, selected, id, code, infinite, _route_rng.randi())
+	var result := lan.host(LanSession.PORT, selected, id, code, infinite, _route_rng.randi(),miami_selected)
 	if result == OK:
 		server_browser.advertise(lan, room_name, online)
 	else:
@@ -2358,7 +2370,8 @@ func _finish() -> void:
 			_finish_records["times"] = [_record_key(), total]
 		if score_record:
 			_finish_records["scores"] = [_record_key(), final_score]
-	progression.mark_finished()
+	if not world.miami:
+		progression.mark_finished()
 	var saved := _settle_progression() == OK
 	modal_title.text = "NOUVEAU RECORD" if saved and is_record else "ARRIVÉE"
 	result.text = "%s   ·   %d dépassements   ·   +%d s\n%d pts   ·   %d frôlements   ·   Combo %d" % [_time(total), passed, int(penalty), final_score, score.close_calls, score.best_streak]
@@ -2388,6 +2401,8 @@ func distance_caption() -> String:
 	return "%.2f / %.2f KM" % [station / 1000.0, world.route_length / 1000.0]
 
 func _section_name() -> String:
+	if world.miami:
+		return ["OCEAN DRIVE","SOUTH BEACH","RICKENBACKER","BISCAYNE BAY"][posmod(floori((world.station_origin+station)/World.Route.LENGTH),4)]
 	if world.endless:
 		var index := floori((world.station_origin + station) / World.Route.LENGTH)
 		return World.Route.TITLES[world.segment_pool.route.kind(index)]

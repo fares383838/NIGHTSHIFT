@@ -296,6 +296,7 @@ func _build_intro() -> void:
 
 
 func update_intro(progress: float, transition_fade: float = 0.0) -> void:
+	intro_caption.get_child(1).text = "MIAMI   /   FLORIDA" if game.world.miami else "ENTRÉE SUR LA WANGAN"
 	var mobile: bool = game.mobile_profile >= 0
 	var skip := intro_overlay.get_node("SkipIntro") as Button
 	skip.offset_bottom = -23.0 if mobile else -40.0

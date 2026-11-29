@@ -17,7 +17,7 @@ const service = new ServerDirectory({ storage: { sql } });
 const id = "a".repeat(32);
 const token = "b".repeat(64);
 const impostor = "c".repeat(64);
-const room = { id, name: "Baie de Yokohama", protocol: 2, endless: true,
+const room = { id, name: "Baie de Yokohama", protocol: 3, miami: true, endless: true,
   players: 1, private: true, driving: false };
 const url = "https://test.example/rooms";
 const request = (method, token = "", metadata = undefined, address = "8.8.8.8") => service.fetch(

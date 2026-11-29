@@ -14,21 +14,24 @@ func _initialize() -> void:
 
 func _run() -> void:
 	AudioServer.set_bus_mute(0, true)
+	var infinite := "--fixed" not in OS.get_cmdline_user_args()
 	var fleet := "--fleet" in OS.get_cmdline_user_args()
 	game = load("res://main.tscn").instantiate()
 	root.add_child(game)
 	game.smoke = true
+	if "--miami" in OS.get_cmdline_user_args():
+		game.miami_selected = true
 	game._select_car(9 if fleet else 0)
 	var panel = game.ui.lan_panel
 	panel.open()
 	panel.room_name.text = "Baie QA"
-	panel.mode.select(1)
+	panel.mode.select(1 if infinite else 0)
 	panel.private_room.button_pressed = true
 	panel.host_code.text = "1234"
 	panel.host_button.pressed.emit()
 	assert(game.lan.is_host() and not game.lan.is_driving())
 	panel.start_button.pressed.emit()
-	assert(game.state == "running" and game.world.endless and not game.traffic_enabled)
+	assert(game.state == "running" and game.world.endless == infinite and not game.traffic_enabled)
 	assert(not panel.dialog.visible)
 	game.station = 3780.0
 	game.world.stream_at(game.station)
@@ -47,7 +50,8 @@ func _run() -> void:
 	guest_panel.open()
 	assert(await _until(func() -> bool: return guest.server_browser.rooms().size() == 1))
 	var room: Dictionary = guest.server_browser.rooms()[0]
-	assert(room.local and room.name == "Baie QA" and room.private and room.endless)
+	assert(room.miami == game.miami_selected)
+	assert(room.local and room.name == "Baie QA" and room.private and room.endless == infinite)
 	assert(room.players == 1 and room.driving and room.ping > 0)
 	# Exercise the actual rows and code form, including the leading mode received from the host.
 	guest_panel._rows[room.id].join.pressed.emit()
@@ -66,7 +70,8 @@ func _run() -> void:
 	if fleet:
 		assert(guest._remote_car._rig._instant_brakes and guest._remote_car._rig._wheels.size() == 4)
 		assert(game._remote_car._rig._instant_brakes and game._remote_car._rig._wheels.size() == 4)
-	assert(guest.world.endless and guest.lan.route_seed == game.lan.route_seed and guest.station > 3500.0)
+	assert(game.world.miami == game.miami_selected and guest.world.miami == game.world.miami)
+	assert(guest.world.endless == infinite and guest.lan.route_seed == game.lan.route_seed and guest.station > 3500.0)
 	assert(absf(guest.station - game.station) < 40.0)
 	assert(guest.world.point_at(3800.0).is_equal_approx(game.world.point_at(3800.0)))
 	game.held["go"] = true

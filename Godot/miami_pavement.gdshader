@@ -17,5 +17,11 @@ void fragment(){
 	float white=max(lane,max(stripe(x,-5.65,.085),stripe(x,19.05,.085)));
 	float yellow=max(stripe(x,5.65,.09),stripe(x,7.75,.09));
 	ALBEDO=mix(mix(vec3(.039,.040,.056)*(0.72+a),vec3(.76,.73,.69),clamp(white,0.,1.)),vec3(.92,.54,.08),yellow);
-	ROUGHNESS=.32+a*.34; SPECULAR=.57;
+	float patch=smoothstep(.31,.65,texture(grain,UV*vec2(.055,.022)).r);
+	float paint=max(white,yellow);
+	ROUGHNESS=mix(.54+a*.2,.16+.12*a,patch)*mix(1.,.77,paint);
+	SPECULAR=.72;
+	ALBEDO*=1.-.18*patch;
+	vec2 slope=vec2(dFdx(a),dFdy(a));
+	NORMAL=normalize(NORMAL+vec3(clamp(slope,vec2(-.16),vec2(.16))*.30,0.));
 }

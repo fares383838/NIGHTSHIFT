@@ -33,6 +33,8 @@ func run() -> void:
 			var pool = game.world.segment_pool
 			assert(pool.visible and pool.finish.visible != infinite)
 			verify_palms(pool)
+			if index == 0:
+				verify_streetscape(pool)
 			assert(game.world.route_length == 4680.0)
 			game.held["go"] = true
 			for tick in 45:
@@ -57,6 +59,12 @@ func run() -> void:
 				game.camera.position = game.world.point_at(62,-19)+Vector3.UP*6.4
 				game.camera.look_at(game.world.point_at(6,22)+Vector3.UP*6)
 				await shot(shots[0],"Ocean-Drive")
+				game.camera.position = game.world.point_at(43,12)+Vector3.UP*3.8
+				game.camera.look_at(game.world.point_at(24,32)+Vector3.UP*6.8)
+				await shot(shots[0],"Palm-Hotel")
+				game.camera.position = game.world.point_at(145,2)+Vector3.UP*3.5
+				game.camera.look_at(game.world.point_at(118,-30)+Vector3.UP*1.4)
+				await shot(shots[0],"South-Beach")
 				game.ui.photo.close()
 				game._resume()
 			if infinite:
@@ -79,6 +87,20 @@ func run() -> void:
 	assert(not game.world.miami and game.world.has_finish())
 	print("MIAMI_QA_OK")
 	quit()
+
+func verify_streetscape(pool: Node3D) -> void:
+	for i in 4:
+		var tubes := false
+		var shop := false
+		var mesh: Mesh = pool.shapes[pool.Detail.HOTEL+i]
+		for surface in mesh.get_surface_count():
+			var material := mesh.surface_get_material(surface) as ShaderMaterial
+			if material:
+				shop = shop or material.shader == preload("res://miami_storefront.gdshader")
+				tubes = tubes or "EMISSION=COLOR.rgb" in material.shader.code
+		assert(shop and tubes)
+	for layer in [pool.Detail.PLANTS,pool.Detail.DUNE,pool.Detail.LIFEGUARD]:
+		assert(pool.tiles[0].get_child(layer+1).multimesh.instance_count > 0)
 
 func verify_palms(pool: Node3D) -> void:
 	assert(pool.palm_groups.size() == 3)

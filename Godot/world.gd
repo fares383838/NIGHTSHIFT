@@ -436,6 +436,8 @@ func apply_night_profile(options: Dictionary) -> void:
 			_pc_probes.append(probe)
 	for probe in _pc_probes:
 		probe.visible = _pc_ultra
+		# The ocean reflects the open sky across its whole surface.
+		probe.reflection_mask = (0xfffff ^ Miami.SEA_LAYER) if miami else 0xfffff
 	_pc_capture_cells.fill(-1)
 	_night_rim.visible = not mobile
 	_night_key.light_color = Color("#ffe3bd") if mobile else Color("#ffe3c4")
@@ -449,7 +451,7 @@ func apply_night_profile(options: Dictionary) -> void:
 			_miami_sky = Sky.new()
 			var sky_mat := ShaderMaterial.new()
 			sky_mat.shader = preload("res://miami_sky.gdshader")
-			sky_mat.set_shader_parameter("wisps",preload("res://assets/lobby_nebula_dust.png"))
+			sky_mat.set_shader_parameter("wisps",preload("res://assets/environment/miami/sunset_clouds.png"))
 			_miami_sky.sky_material = sky_mat
 		env.sky = _miami_sky
 		env.background_mode = Environment.BG_SKY
@@ -457,21 +459,22 @@ func apply_night_profile(options: Dictionary) -> void:
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 		env.background_energy_multiplier = .82
 		env.tonemap_exposure = .94
-		env.glow_intensity = minf(env.glow_intensity,.32)
+		env.glow_intensity = minf(env.glow_intensity,.55)
 		env.glow_hdr_scale = .84
-		env.glow_hdr_threshold = 1.65
+		env.glow_hdr_threshold = 1.25
 		env.glow_bloom = 0.0
-		env.ambient_light_energy = 0.85
+		env.ambient_light_sky_contribution = .78
+		env.ambient_light_energy = .76
 		env.fog_light_color = Color("#d9a4bd")
 		env.fog_depth_begin = 150.0
 		env.fog_depth_end = 1460.0 if mobile else 2350.0
 		env.volumetric_fog_enabled = _pc_ultra and env.fog_enabled
 		env.volumetric_fog_density = 0.00024
 		env.volumetric_fog_albedo = Color("#e3bfce")
-		_night_key.basis = Basis.looking_at(Vector3(.28,-.075,.957),Vector3.UP)
-		_night_key.light_color = Color("#ffcca0")
+		_night_key.basis = Basis.looking_at(Vector3(.42,-.104,.902),Vector3.UP)
+		_night_key.light_color = Color("#ffcf9a")
 		_night_key.light_energy = 1.05
-		_night_key.light_specular = .92
+		_night_key.light_specular = .55
 		_night_rim.visible = false
 		_miami_pool.low = int(options.get("mobile_profile",-1)) == 0
 		_miami_pool.set_mobile_material(mobile)

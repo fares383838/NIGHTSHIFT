@@ -1,7 +1,7 @@
 extends "res://road_segment_manager.gd"
 ## Shared, immutable coastal blocks. Slots retain their nodes as the car advances.
 const FINISH := 4680.0
-const HOTELS := ["PALM HOTEL", "SUNSET", "OCEAN DRIVE", "MIAMI"]
+const SEA_LAYER := 1 << 9
 const PALETTE := [Color("#f2c3ae"), Color("#8ed4cb"), Color("#e4b5cc"), Color("#eae1cc")]
 # Start on the lead-in to the first long bend; retain the same closed
 # coordinate cycle used by network snapshots and the endless odometer.
@@ -17,14 +17,17 @@ var tiles: Array[Node3D] = []
 var cache := {}
 var shapes: Array[Mesh] = []
 var road_mat := ShaderMaterial.new()
-var sand := StandardMaterial3D.new()
+var shore := ShaderMaterial.new()
 var batches: Array = []
-var labels: Array[Label3D] = []
+enum Detail { TOWER = 3, PLANTS, HOTEL, BEACH = 9, PROMENADE, LIFEGUARD, DUNE }
+const DETAIL_PACK := "res://assets/environment/miami/ocean_drive.glb"
+const STREETS := ["Hotel0","Hotel1","Hotel2","Hotel3","BeachClub","Promenade","Lifeguard"]
 var finish: MeshInstance3D
 var finish_text: Label3D
 const PALM_PACK := "res://assets/environment/miami/palm_tree_pack_lowpoly.glb"
 const PALM_ROWS := 9
 var palm_groups: Array[MultiMesh] = []
+var palm_nodes: Array[MultiMeshInstance3D] = []
 var last_cell := -100
 var low := false
 
@@ -32,7 +35,8 @@ func prepare(world) -> void:
 	route = CoastRoute.new()
 	road_mat.shader = preload("res://miami_pavement.gdshader")
 	road_mat.set_shader_parameter("grain",preload("res://assets/asphalt.jpg"))
-	sand.albedo_color = Color("#e9c799")
+	shore.shader = preload("res://miami_shore.gdshader")
+	shore.set_shader_parameter("grains",preload("res://assets/environment/miami/sunset_clouds.png"))
 	var box := BoxMesh.new()
 	box.size = Vector3.ONE
 	var round_mesh := CylinderMesh.new()
@@ -49,15 +53,36 @@ func prepare(world) -> void:
 	neon.size = Vector3.ONE
 	var lit := ShaderMaterial.new()
 	var shader := Shader.new()
-	shader.code = "shader_type spatial; render_mode unshaded; void fragment(){ALBEDO=COLOR.rgb*2.1;}"
+	shader.code = "shader_type spatial; void fragment(){ ALBEDO=COLOR.rgb*.55; EMISSION=COLOR.rgb*2.75; ROUGHNESS=.25; }"
 	lit.shader = shader
 	neon.material = lit
-	shapes.assign([box,round_mesh,neon])
+	var facade := BoxMesh.new()
+	facade.size = Vector3.ONE
+	var glass := ShaderMaterial.new()
+	glass.shader = preload("res://miami_tower.gdshader")
+	facade.material = glass
+	shapes.assign([box,round_mesh,neon,facade,_plant_clump()])
+	var modules := (load(DETAIL_PACK) as PackedScene).instantiate()
+	var shop := ShaderMaterial.new()
+	shop.shader = preload("res://miami_storefront.gdshader")
+	for model_name: String in STREETS:
+		var model := modules.find_child(model_name,true,false) as MeshInstance3D
+		var mesh := model.mesh
+		for surface in mesh.get_surface_count():
+			var material := mesh.surface_get_material(surface)
+			if material.resource_name == "tube":
+				mesh.surface_set_material(surface,lit)
+			elif material.resource_name == "storefront":
+				mesh.surface_set_material(surface,shop)
+		shapes.append(mesh)
+	modules.free()
+	shapes.append(_plant_clump(true))
 	_prepare_palms()
 	var ocean := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(45000,45000)
 	ocean.mesh = plane
+	ocean.layers = SEA_LAYER
 	ocean.position.y = -3.8
 	var water := ShaderMaterial.new()
 	water.shader = preload("res://miami_water.gdshader")
@@ -71,17 +96,10 @@ func prepare(world) -> void:
 		tile.add_child(MeshInstance3D.new())
 		for j in shapes.size():
 			var batch := MultiMeshInstance3D.new()
+			if j in [Detail.PLANTS,Detail.PROMENADE,Detail.BEACH,Detail.DUNE]:
+				batch.visibility_range_end = 330.0
 			batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			tile.add_child(batch)
-		var label := Label3D.new()
-		label.font = preload("res://assets/BarlowCondensed-BoldItalic.ttf")
-		label.pixel_size = .033
-		label.font_size = 50
-		label.outline_size = 0
-		label.modulate = Color("#ffccdf")
-		label.visibility_range_end = 260
-		tile.add_child(label)
-		labels.append(label)
 	finish = MeshInstance3D.new()
 	var stripe := BoxMesh.new()
 	stripe.size = Vector3(11.6,.015,.62)
@@ -117,6 +135,7 @@ func _prepare_palms() -> void:
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(instance)
 		palm_groups.append(group)
+		palm_nodes.append(instance)
 	source.free()
 
 func _palm_layout(kind:int, section:int, style:int) -> Array:
@@ -151,27 +170,95 @@ func _beam_at(f:Transform3D,a:Vector3,b:Vector3,width:float,tint:Color,group:=0)
 	var basis := Basis(Quaternion(Vector3.UP,axis.normalized())).scaled_local(Vector3(width,axis.length(),width))
 	batches[group].append([f*Transform3D(basis,(a+b)*.5),tint.srgb_to_linear()])
 
+func _plant_clump(dune := false) -> ArrayMesh:
+	var leaves := SurfaceTool.new()
+	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for blade in 30:
+		var angle := blade * 2.39996
+		var radial := Vector3(cos(angle),0,sin(angle))
+		var across := Vector3(-radial.z,0,radial.x)
+		var origin := radial * (.06 + .06 * (blade % 5))
+		var length := .48 + .15 * (blade % 4)
+		var width := .11 + .025 * (blade % 3)
+		if dune:
+			width *= .23
+			length *= 1.36
+		for j in 4:
+			for corner: int in [0,2,1,1,2,3]:
+				var t := (j + (corner >> 1)) * .25
+				var side := float(corner % 2)
+				var center := origin + radial * (length*t*t) + Vector3.UP * (sin(t*1.9)*length)
+				leaves.set_normal((Vector3.UP+radial*.65).normalized())
+				leaves.set_uv(Vector2(side,t))
+				leaves.add_vertex(center + across * (side*2.-1.)*width)
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://miami_plant.gdshader")
+	leaves.set_material(mat)
+	return leaves.commit()
+
+func _ribbon(st:SurfaceTool,k:int,section:int,left:float,right:float,y_left:float,y_right:float) -> void:
+	var normal := Vector3(y_left-y_right,right-left,0).normalized()
+	for j in 26:
+		for corner: int in [0,2,1,2,3,1]:
+			var at := (j + (corner >> 1))*10.
+			var x := left if corner%2==0 else right
+			var y := y_left if corner%2==0 else y_right
+			var frame := Route.local_frame(k,section,at)
+			st.set_normal(frame.basis*normal)
+			st.set_uv(Vector2(x,at))
+			st.add_vertex(frame*Vector3(x,y,0))
+
 func _ground(k:int,section:int) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
-	for ribbon:Vector3 in [Vector3(-6.15,19.55,0),Vector3(-65,-6.15,-1.6),Vector3(19.55,250,-1.)]:
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for j in 26:
-			for corner: int in [0,2,1,2,3,1]:
-				var at := (j + (corner >> 1))*10.
-				var x := ribbon.x if corner%2==0 else ribbon.y
-				st.set_normal(Vector3.UP)
-				st.set_uv(Vector2(x,at))
-				st.add_vertex(Route.local_frame(k,section,at)*Vector3(x,ribbon.z,0))
-		st.set_material(road_mat if ribbon.z==0 else sand)
-		st.commit(mesh)
+	var road := SurfaceTool.new()
+	road.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_ribbon(road,k,section,-6.15,19.55,0,0)
+	road.set_material(road_mat)
+	road.commit(mesh)
+	var coast := SurfaceTool.new()
+	coast.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for band: Vector4 in [Vector4(-43,-27,-7.8,-1.6),Vector4(-27,-18,-1.6,-1.6),
+		Vector4(-18,-14,-1.55,-1.55),Vector4(-14,-10,-1.6,-1.6),
+		Vector4(-10,-6.15,-1.43,-1.43),Vector4(19.55,22,-.94,-.94),
+		Vector4(22,24,-1,-1),Vector4(24,250,-.84,-.84),
+		Vector4(-6.15,-6.15,-1.6,0),Vector4(19.55,19.55,0,-1),
+		Vector4(-10,-10,-1.6,-1.43),Vector4(24,24,-1,-.84)]:
+		_ribbon(coast,k,section,band.x,band.y,band.z,band.w)
+	coast.set_material(shore)
+	coast.commit(mesh)
 	return mesh
+
+func _downtown(f:Transform3D, style:int, lot:int, k:int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(style,lot,k+73))
+	for row in 2:
+		var x := 78.0+row*77+rng.randf_range(0.,27.)
+		var z := rng.randf_range(-16.,16.)
+		var width := rng.randf_range(12.,24.)
+		var depth := rng.randf_range(15.,28.)
+		var height := rng.randf_range(19.,38.) + row*rng.randf_range(9.,34.)
+		var color := [Color("#91c5db"),Color("#c8afcc"),Color("#99c5c5")][rng.randi_range(0,2)] as Color
+		var base := -.84
+		for tier in 3:
+			_item(Detail.TOWER,f,Vector3(x,base+height*.5,z),Vector3(width,height,depth),color)
+			base+=height
+			if tier != 0:
+				_item(2,f,Vector3(x,base-.18,z),Vector3(width+.06,.10,depth+.06),Color("#f9b298"))
+			height *= .43
+			width *= .86 if row==0 else .72
+			depth *= .68 if lot%2==0 else .94
+			x += (lot%3-1)*1.2
+		if (lot+row)%3==0:
+			_item(1,f,Vector3(x,base+2.3,z),Vector3(.18,4.6,.18),Color("#82858a"))
+			_item(2,f,Vector3(x,base+4.65,z),Vector3(.25,.25,.25),Color("#ff644d"))
 
 func _block(k:int,section:int,style:int) -> Array:
 	var key := Vector3i(k,section,style)
 	if cache.has(key):
 		return cache[key]
-	batches = [[],[],[]]
+	batches = []
+	for shape in shapes:
+		batches.append([])
 	var trim := Color("#e7ddd1")
 	var cyan := Color("#46dfef")
 	var pink := Color("#ff70ad")
@@ -189,41 +276,37 @@ func _block(k:int,section:int,style:int) -> Array:
 				var tip := Vector3(6.7+side*2.7,8.6,0)
 				_beam_at(f,Vector3(6.7,7.7,0),tip,.12,trim)
 				_item(2,f,tip,Vector3(.67,.09,.33),Color("#ffe0af"))
+		# Raised promenade curbs, tidal wall, and crossings of the cycle tracks.
+		_item(0,f,Vector3(-18.1,-1.26,0),Vector3(.29,.69,10.06),Color("#dec0a3"))
+		_item(0,f,Vector3(-18.1,-.89,0),Vector3(.43,.10,10.06),trim)
+		for curb: float in [-14.,22.,24.]:
+			var level := -1.5 if curb<0 else -.94
+			_item(0,f,Vector3(curb,level,0),Vector3(.14,.18,10.03),trim)
+		for x: float in [-12.2,23.05]:
+			var ground_y := -1.6 if x<0 else -1.
+			var size := .72 if x<0 else .89
+			_item(Detail.PLANTS,f,Vector3(x+.24*sin(j),ground_y,0),Vector3(1.65,size,2.35),Color.WHITE,j*.83)
+			_item(Detail.PLANTS,f,Vector3(x-.25,ground_y,2.1),Vector3(.85,size*1.4,1.4),Color("#b8d5ac"),j*.51)
+		if j%3!=0:
+			_item(Detail.DUNE,f,Vector3(-19.4,-1.6,2.4),Vector3(1.13,.78,1.25),Color("#efde8c"),j*.81)
+			_item(Detail.DUNE,f,Vector3(-19.9,-1.6,3.3),Vector3(.92,.65,1.1),Color("#e1e7a0"),j*.45)
+		if j%5==0:
+			_item(0,f,Vector3(25.4,-.63,0),Vector3(1.5,.43,5.8),trim)
+			for shrub in 4:
+				_item(Detail.PLANTS,f,Vector3(25.4,-.44,shrub*1.27-1.9),Vector3(1.14,1.30,1.28),Color("#afd1ac"),shrub*1.3)
+		if j%6==2:
+			for x:float in [-16.,20.8]:
+				for stripe in 6:
+					_item(0,f,Vector3(x,-1.535 if x<0 else -.925,stripe*.67-1.62),Vector3(2.12,.018,.33),trim)
 	for j in 5:
 		var f := Route.local_frame(k,section,24.+j*51.)
-		var h := 7.+2.*((k+j+style)%4)
-		var col:Color=PALETTE[(style+j)%4]
-		_item(0,f,Vector3(40,h*.5-1,0),Vector3(18,h,29),col)
-		_item(1,f,Vector3(32,h*.5-1,7),Vector3(11,h,10),col)
-		for floor_id in range(1,int(h/2.8)+1):
-			var y := floor_id*2.55-1.
-			_item(0,f,Vector3(30.93,y,0),Vector3(.18,.94,26),Color("#425269"))
-			_item(0,f,Vector3(30.5,y-.61,0),Vector3(1.2,.22,28),trim)
-			_item(2,f,Vector3(30.0,y-.48,0),Vector3(.08,.07,27),pink if j%2 else cyan)
-		for fin in 3:
-			_item(0,f,Vector3(32.0+fin*.95,h-.7,13),Vector3(.42,4.-fin*.58,2.0),trim)
-		# Street-facing glazing, individual rooms at the ends, entrance canopy.
-		for floor_id in range(1,int(h/2.8)+1):
-			for bay in 5:
-				_item(0,f,Vector3(33.8+bay*3.1,floor_id*2.55-1.,14.55),Vector3(1.8,1.26,.15),Color("#42627a"))
-		_item(0,f,Vector3(29.8,2.8,1),Vector3(5.2,.38,9),trim)
-		for z:float in [-2.5,4.5]:
-			_item(1,f,Vector3(27.8,.7,z),Vector3(.3,4,.3),col)
-		if j==0:
-			_item(0,f,Vector3(26.3,6.8,7),Vector3(.18,2.2,9.8),Color("#384152"))
-		var height := 28.+float((j*13+k*7+style*3)%43)
-		_item(0,f,Vector3(135,height*.5-1,5),Vector3(17,height,22),Color("#71768a"))
-		_item(0,f,Vector3(135,height,5),Vector3(12,6,15),col)
-		for level in range(2,int(height),4):
-			_item(2,f,Vector3(126.4,level,5),Vector3(.1,.28,17),Color("#efbf9e"))
+		var style_id := posmod(style+j,4)
+		_item(Detail.HOTEL+style_id,f,Vector3(32.,-.84,0),Vector3.ONE,Color.WHITE)
+		_item(Detail.PROMENADE,f,Vector3(25.,-.84,-13),Vector3.ONE,Color.WHITE)
+		_item(Detail.BEACH,f,Vector3(-23.,-1.6,-13.),Vector3.ONE,Color.WHITE,.21*j)
+		_downtown(f,style,j,k)
 	var hut := Route.local_frame(k,section,127.)
-	for x:float in [-29.,-25.]:
-		for z:float in [-1.5,1.5]:
-			_item(0,hut,Vector3(x,-.3,z),Vector3(.19,2.6,.19),trim)
-	_item(0,hut,Vector3(-27,1.1,0),Vector3(6,.25,4.8),trim)
-	_item(0,hut,Vector3(-27,2.35,0),Vector3(4.5,2.4,3.5),PALETTE[style])
-	_item(0,hut,Vector3(-27,2.7,1.8),Vector3(3.8,.72,.12),Color("#354964"))
-	_item(0,hut,Vector3(-27,3.7,0),Vector3(6.2,.32,4.9),pink)
+	_item(Detail.LIFEGUARD,hut,Vector3(-26.,-1.6,0),Vector3.ONE,Color.WHITE)
 	if style==2:
 		for s:float in [65.,195.]:
 			var f := Route.local_frame(k,section,s)
@@ -284,9 +367,6 @@ func advance(station:float,budget:PerformanceManager=null) -> void:
 			tile.get_child(0).mesh=data[0]
 			for j in shapes.size():
 				tile.get_child(j+1).multimesh=data[j+1]
-			labels[i].text=HOTELS[style]
-			labels[i].transform=Route.local_frame(k,key.y,24).translated_local(Vector3(26.16,6.8,7))
-			labels[i].rotate_object_local(Vector3.UP,-PI*.5)
 
 		if index >= cell - 2 and index <= cell + palm_reach:
 			var layouts: Array = data.back()
@@ -299,6 +379,13 @@ func advance(station:float,budget:PerformanceManager=null) -> void:
 
 func set_mobile_material(enabled:bool) -> void:
 	_mobile_view=enabled
+	for node in palm_nodes:
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for tile in tiles:
+		for id in range(Detail.HOTEL,Detail.PROMENADE+1):
+			tile.get_child(id+1).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		for group in [Detail.PLANTS,Detail.PROMENADE,Detail.BEACH,Detail.DUNE]:
+			tile.get_child(group+1).visibility_range_end = (160. if low else 250.) if enabled else 420.
 	last_cell=-100
 
 func update_pc_pavement(_source:ShaderMaterial) -> void:

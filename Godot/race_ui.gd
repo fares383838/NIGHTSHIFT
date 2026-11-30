@@ -64,6 +64,7 @@ var intro_caption: VBoxContainer
 var intro_top: ColorRect
 var intro_bottom: ColorRect
 var intro_fade: ColorRect
+var intro_count: Label
 var graphics_menu = preload("res://graphics_menu.gd").new()
 var lan_panel := preload("res://lan_ui.gd").new()
 var graphics_pause: Button
@@ -290,6 +291,11 @@ func _build_intro() -> void:
 	intro_caption.add_theme_constant_override("separation",0)
 	intro_caption.add_child(_label("NIGHTSHIFT",46,Color.WHITE,true))
 	intro_caption.add_child(_label("ENTRÉE SUR LA WANGAN",19,Color("#ffd1a4"),true))
+	intro_count = _label("3", 42, Color.WHITE, true)
+	intro_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	intro_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	intro_overlay.add_child(intro_count)
+	_pin(intro_count, Control.PRESET_CENTER_TOP, Rect2(-150,40,300,62))
 	intro_fade = ColorRect.new()
 	intro_fade.color = Color.BLACK
 	intro_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -305,7 +311,11 @@ func update_intro(progress: float, transition_fade: float = 0.0) -> void:
 	skip.offset_bottom = -23.0 if mobile else -40.0
 	intro_caption.visible = mobile
 	intro_caption.modulate.a = 1.0 - smoothstep(0.58,0.88,progress)
-	var bar_height := 27.0 * (1.0 - smoothstep(0.72, 1.0, progress))
+	var seconds: float = progress * game.INTRO_DURATION
+	var beat := mini(floori(seconds), 3)
+	intro_count.text = "NIGHTSHIFT!" if beat == 3 else str(3 - beat)
+	intro_count.modulate.a = 1.0 - 0.28 * smoothstep(0.50, 0.94, fmod(seconds, 1.0))
+	var bar_height := 22.0 * (1.0 - smoothstep(3.0, 3.5, seconds))
 	intro_top.offset_bottom = bar_height
 	intro_bottom.offset_top = -bar_height
 	intro_fade.color.a = maxf(transition_fade, 1.0 - smoothstep(0.0, 0.09, progress))

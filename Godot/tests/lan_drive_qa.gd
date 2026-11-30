@@ -25,7 +25,9 @@ func _run() -> void:
 		return game._lan_driving and is_instance_valid(game._remote_car) and game._remote_car.visible
 	if not await _wait_for(car_visible, "remote car visible"):
 		return
-	assert(game.state == "running" and not game.traffic_enabled)
+	if not await _wait_for(func() -> bool: return game.state == "running", "rolling start handoff"):
+		return
+	assert(not game.traffic_enabled)
 	if "--miami-voyage" in OS.get_cmdline_user_args():
 		if not game.world.miami or not game.world.endless:
 			push_error("Wrong LAN route")

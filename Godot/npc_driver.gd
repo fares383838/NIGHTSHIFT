@@ -4,7 +4,7 @@ extends RefCounted
 enum Motion { GUIDED, SLIDE, ALIGN, REJOIN }
 
 const LATERAL_GRIP := 1.10
-const SLIDE_LATERAL_KICK := 5.0
+const HIT_DELTA_SPEED := 2.8 # m/s imparted to this vehicle, in any direction.
 const REJOIN_TIME := 1.5
 
 static func road_frame(body, world, station: float, direction: float = 1.0) -> void:
@@ -67,21 +67,31 @@ static func apply_impact(car: Dictionary, impulse: Vector2, contact: Vector2) ->
 	# Resist added spin, including a series of taps. Allow counter-impulses to slow it.
 	body.yaw_rate = clampf(body.yaw_rate, minf(-max_spin, before_spin), maxf(max_spin, before_spin))
 	car.impact = maxf(float(car.impact), clampf(impulse.length() / mass * 0.044, 0.0, 0.70))
-	if lateral_kick < SLIDE_LATERAL_KICK:
-		if car.motion == Motion.GUIDED and impulse.length() / mass > 0.25:
-			car.contact_hold = 0.90
+	var delta_speed := impulse.length() / mass
+	if delta_speed < HIT_DELTA_SPEED and lateral_kick < 1.5:
+		if car.motion == Motion.GUIDED and delta_speed > 0.25:
+			car.contact_hold = 0.35
+		return
+	# A scrape over several ticks is one impact, not a new stun every tick.
+	if car.motion == Motion.SLIDE and car.motion_time < car.thrown_for and delta_speed < 4.0:
 		return
 	# Stop the old manoeuvre without changing the physical pose or velocity.
 	car.motion = Motion.SLIDE
 	car.motion_time = 0.0
-	car.thrown_for = lerpf(0.25, 0.56, severity)
+	car.thrown_for = lerpf(1.0, 1.55, smoothstep(2.0, 14.0, delta_speed))
 	car.stable_for = 0.0
 	car.reverse_turn = false
-	car.contact_hold = 0.0
+	car.contact_hold = 0.85 * (1.0 - severity)
 	if car.has("lane"):
 		car.target_lane = car.lane
 		car.move_at = -1.0
 		car.rear_pressure = 0.0
+		car.flash_speed_bias = 0.0
+		car.flash_until = 0.0
+		car.yield_phase = 0
+		car.yield_until = 0.0
+		car.resume_lane = false
+		car.control_tick = -1
 
 
 static func is_recovering(car: Dictionary) -> bool:
@@ -94,6 +104,12 @@ static func advance(car: Dictionary, world, dt: float, speed_target: float,
 	road_frame(body, world, car.at, direction)
 	car.contact_hold = move_toward(float(car.contact_hold), 0.0, dt)
 	body.contact_yaw_damping = 13.5 * smoothstep(0.0, 0.35, float(car.contact_hold))
+	if car.motion == Motion.GUIDED and float(car.contact_hold) > 0.0:
+		body.step_unassisted(dt, 0.0, 0.0, 0.0)
+		sync(car, world, direction)
+		_resolve_rail(car, world, direction)
+		car.impact = move_toward(float(car.impact), 0.0, dt * 2.8)
+		return
 	if is_recovering(car):
 		_recover(car, world, dt, direction, speed_target)
 		return
@@ -152,7 +168,7 @@ static func _recover(car: Dictionary, world, dt: float, direction: float, speed_
 		Motion.REJOIN:
 			var weight := smoothstep(0.0, REJOIN_TIME, float(car.motion_time))
 			var aim_x := lerpf(float(car.rejoin_start_x), float(car.rejoin_target_x), weight)
-			var speed_delta: float = minf(speed_target, 14.0) - maxf(0.0, body.velocity.dot(road_forward))
+			var speed_delta: float = speed_target - maxf(0.0, body.velocity.dot(road_forward))
 			var desired_angle := road_angle + clampf((aim_x - float(car.x)) * direction * 0.21, -0.22, 0.22) * weight
 			var steering_error := wrapf(desired_angle - float(body.yaw), -PI, PI)
 			var steer := clampf(steering_error * lerpf(2.5, 7.0, smoothstep(7.0, 21.0, float(body.speed))) - float(body.yaw_rate) * 0.22, -1.0, 1.0)

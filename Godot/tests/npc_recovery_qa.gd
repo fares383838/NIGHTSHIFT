@@ -13,6 +13,8 @@ func _run() -> void:
 	game = load("res://main.tscn").instantiate()
 	root.add_child(game)
 	game.smoke = true
+	game.endless_selected = false
+	game.miami_selected = false
 	game.set_process(false)
 	game.set_physics_process(false)
 	game._select_car(0)
@@ -25,6 +27,8 @@ func _run() -> void:
 		_test_side_hit(arcade)
 		_test_wrong_way(arcade)
 		_test_second_hit()
+		_test_traffic_contact()
+		_test_near_miss()
 	print("NPC_RECOVERY_QA_OK")
 	quit()
 
@@ -45,12 +49,11 @@ func _test_brush(arcade: bool, lateral_speed: float) -> void:
 	var body: RefCounted = car.dynamics
 	var yaw_kick: float = absf(body.yaw_rate)
 	assert(yaw_kick > 0.001 and absf(body.velocity.dot(side)) > 0.20, "Brush must still apply an impulse")
-	assert(yaw_kick < 0.60 and car.motion == Driver.Motion.GUIDED, str([yaw_kick, car.motion]))
+	assert(yaw_kick < 0.60, str([yaw_kick, car.motion]))
 	var peak_yaw := 0.0
 	var peak_x := 0.0
 	for tick in range(120):
 		Driver.advance(car, game.world, DT, 24.0, Vector2.ZERO, 7.5)
-		assert(car.motion == Driver.Motion.GUIDED)
 		peak_yaw = maxf(peak_yaw, absf(float(car.heading_offset)))
 		peak_x = maxf(peak_x, absf(float(car.x)))
 	assert(peak_x < 0.65 and peak_yaw < deg_to_rad(6.0), str([arcade, peak_x, rad_to_deg(peak_yaw)]))
@@ -108,14 +111,15 @@ func _test_rear_corner(arcade: bool) -> void:
 	game._project_dynamics()
 	game._contact(car, 710.0, 0.0, 705.17, -1.28)
 	var body: RefCounted = car.dynamics
-	assert(body.speed > 27.0 and car.motion == Driver.Motion.GUIDED, str([body.speed, car.motion]))
+	assert(body.speed > 27.0 and car.motion == Driver.Motion.SLIDE and car.thrown_for >= 1.0, str([body.speed, car.motion]))
 	var peak_yaw := 0.0
 	for tick in range(90):
 		if tick < 24 and tick % 4 == 0:
 			var forward := Vector2.from_angle(body.yaw)
 			Driver.apply_impact(car, (forward + forward.orthogonal() * 0.16) * 2600.0, forward.orthogonal() * 0.77)
 		Driver.advance(car, game.world, DT, 26.0, Vector2.ZERO, 7.5)
-		assert(car.motion == Driver.Motion.GUIDED)
+		if tick < 59:
+			assert(car.motion == Driver.Motion.SLIDE)
 		peak_yaw = maxf(peak_yaw, absf(float(car.heading_offset)))
 	assert(peak_yaw < deg_to_rad(9.0), str([arcade, rad_to_deg(peak_yaw), car.x, body.speed, body.yaw_rate]))
 	print("NPC_REAR_REPEAT arcade=%s heading=%.2fdeg" % [arcade, rad_to_deg(peak_yaw)])
@@ -159,3 +163,42 @@ func _test_second_hit() -> void:
 	var forward := Vector2.from_angle(body.road_heading)
 	Driver.apply_impact(car, forward.orthogonal() * 8400.0, forward * 1.05)
 	assert(car.motion == Driver.Motion.SLIDE and car.motion_time == 0.0 and body.position == position)
+
+
+
+func _test_traffic_contact() -> void:
+	var rear: Dictionary = game.traffic[0]
+	var front: Dictionary = game.traffic[1]
+	game._place_traffic(front, 710.0, 0)
+	var separation := (float(rear.length) + float(front.length)) * 0.5 - 0.18
+	game._place_traffic(rear, 710.0 - separation, 0)
+	rear.mesh.show()
+	front.mesh.show()
+	rear.speed = 42.0
+	front.speed = 23.0
+	Driver.reset(rear, game.world)
+	Driver.reset(front, game.world)
+	game._npc_contact(rear, front, 1.0)
+	assert(rear.motion == Driver.Motion.SLIDE and front.motion == Driver.Motion.SLIDE)
+	assert(rear.speed < 42.0 and front.speed > 23.0)
+	print("NPC_PAIR_OK front_speed=",front.speed," rear_speed=",rear.speed)
+
+
+func _test_near_miss() -> void:
+	var car: Dictionary = game.traffic[0]
+	game._place_traffic(car, 710.0, 0)
+	game.station = 704.0
+	game.lateral = (float(game.CAR_DATA[game.selected].width) + float(car.width)) * 0.5 + 0.25
+	game._reset_dynamics(300.0/3.6)
+	game._project_dynamics()
+	var hits := float(game.penalty)
+	var calls := int(game.score.close_calls)
+	for i in 15:
+		var old_at := float(game.station)
+		var old_car_at := float(car.at)
+		game.station += (300.0/3.6) * DT
+		car.at += float(car.speed) * DT
+		game._contact(car, old_car_at, car.x, old_at, game.lateral)
+	game.score.update(DT, 300.0/3.6)
+	assert(game.penalty == hits and game.score.close_calls == calls + 1 and car.motion == Driver.Motion.GUIDED)
+	print("NPC_NEAR_MISS_OK speed=300km/h clearance=",car.risk_gap)

@@ -139,6 +139,8 @@ var car_choices: Array[Button] = []
 var paints: Array[Button] = []
 var contact_shadow: Material
 var traffic: Array[Dictionary] = []
+var _visible_contacts: Array[Dictionary] = []
+var lan_traffic := preload("res://lan_traffic.gd").new()
 var traffic_ai := preload("res://traffic_ai.gd").new(LANE)
 var opposing_traffic: Array[Dictionary] = []
 var score := RiskScore.new()
@@ -377,6 +379,14 @@ func _physics_process(dt: float) -> void:
 		_resolve_npc_contacts(opposing_traffic, [], -1.0)
 		if world.endless and traffic_enabled:
 			_update_rival(dt)
+	elif traffic_enabled:
+		if lan.is_host():
+			lan_traffic.observe_guest()
+			_update_traffic(dt, previous_station, previous_lateral)
+			_resolve_npc_contacts(traffic, [])
+			lan_traffic.broadcast(dt)
+		else:
+			lan_traffic.advance(dt, previous_station, previous_lateral)
 	_project_dynamics()
 	var lan_crossed: bool = _lan_driving and world.reaches_finish(station) and road_speed > 0.0
 	if lan_crossed:
@@ -613,9 +623,12 @@ func _sync_beams() -> void:
 	var active := state == "running" and (_keyboard_beams or touch.pressed("beams"))
 	var flash_started := active and not high_beams.enabled
 	high_beams.set_enabled(active)
-	if flash_started and traffic_enabled and not _lan_driving and absf(heading_offset) < deg_to_rad(28.0):
-		_observe_traffic()
-		traffic_ai.request_yield(elapsed)
+	if flash_started and traffic_enabled and absf(heading_offset) < deg_to_rad(28.0):
+		if _lan_driving and not lan.is_host():
+			lan_traffic.flash.rpc_id(1, world.station_origin + station, lateral, road_speed, lateral_speed)
+		else:
+			_observe_traffic()
+			traffic_ai.request_yield(elapsed)
 	_publish_lan_lights()
 
 
@@ -1144,7 +1157,7 @@ func _start(with_intro: bool = false) -> void:
 		return
 	var florida := lan.miami if _lan_driving else miami_selected
 	var use_brain := endless_selected and not _lan_driving
-	traffic_ai.adaptive = use_brain
+	traffic_ai.adaptive = use_brain or (_lan_driving and lan.shared_traffic)
 	traffic_ai.far_interval = traffic_ai.CONTROL_STEPS[2]
 	if use_brain:
 		var session_seed := _route_rng.randi()
@@ -1176,7 +1189,8 @@ func _start(with_intro: bool = false) -> void:
 	last_run_reward = 0
 	if not _lan_driving or lan.ranked:
 		progression.begin_run(str(CAR_DATA[selected].code))
-	traffic_enabled = traffic_option.button_pressed and not _lan_driving
+	traffic_enabled = lan.shared_traffic if _lan_driving else traffic_option.button_pressed
+	lan_traffic.reset()
 	if not smoke and capture_path.is_empty():
 		record.set_value("garage", "car", selected)
 		record.set_value("garage", "car_code", CAR_DATA[selected]["code"])
@@ -1690,7 +1704,7 @@ func _reset_opposing_traffic() -> void:
 		car.x = car.lane_center
 		car.cruise = 22.0 + ((i % 3) * 2.5)
 		car.speed = car.cruise
-		if i >= _opposing_limit():
+		if _lan_driving or i >= _opposing_limit():
 			car.mesh.hide()
 			continue
 		_reset_opposing_car(car)
@@ -1778,7 +1792,11 @@ func _reset_traffic() -> void:
 			car.respawn_at = 0.0
 			car.mesh.hide()
 		_observe_traffic()
-		if not traffic_enabled:
+		if not traffic_enabled or (_lan_driving and not lan.is_host()):
+			return
+		if _lan_driving:
+			for i in lan_traffic.SLOTS:
+				_place_traffic(traffic[i], station + 115.0 + i * 55.0, i % 3 - 1)
 			return
 		for i in difficulty_brain.traffic_limit():
 			var car := traffic[i]
@@ -1801,6 +1819,7 @@ func _reset_traffic() -> void:
 
 func _place_traffic(car: Dictionary, at: float, lane_index: int) -> void:
 	car.at = at
+	car.spawn_id = int(car.get("spawn_id", 0)) + 1
 	car.traffic_live = true
 	car.lane = lane_index
 	car.target_lane = lane_index
@@ -1820,7 +1839,7 @@ func _place_traffic(car: Dictionary, at: float, lane_index: int) -> void:
 	car.next_check = elapsed + _traffic_profiles.randf_range(0.0, traffic_ai.DECISION_INTERVAL)
 	car.next_change = elapsed + _traffic_profiles.randf_range(1.5, 4.5)
 	car.respawn_at = elapsed
-	var pressure := difficulty_brain.profile_pressure(brain_memory) if world.endless else 0.0
+	var pressure := difficulty_brain.profile_pressure(brain_memory) if difficulty_brain != null and world.endless else 0.0
 	traffic_ai.configure_driver(car, lane_index, _traffic_profiles.randf(), pressure)
 	NpcDriver.reset(car, world)
 	car.lamps.animate(0.0, false, 0.0)
@@ -1835,7 +1854,9 @@ func _update_traffic(dt: float, previous_station: float, previous_lateral: float
 			car.mesh.hide()
 		return
 	_observe_traffic()
-	if world.endless:
+	if _lan_driving:
+		_refill_fixed_traffic()
+	elif world.endless:
 		var frontier: float = brain_memory.frontier
 		if not rival.car.is_empty() and not traffic_ai.active(rival.car):
 			_restore_rival(rival.car)
@@ -1960,6 +1981,8 @@ func _restore_rival(car: Dictionary) -> void:
 func _refill_fixed_traffic() -> void:
 	var spawn_limit := minf(station + 555.0, world.simulation_limit - 7.0)
 	for car in traffic:
+		if _lan_driving and car.slot >= lan_traffic.SLOTS:
+			continue
 		if traffic_ai.active(car):
 			continue
 		car.mesh.hide()
@@ -2031,7 +2054,8 @@ func _pose_npc(car: Dictionary) -> void:
 
 
 func _resolve_npc_contacts(civilians: Array[Dictionary], patrols: Array[Dictionary], direction: float = 1.0) -> void:
-	var visible_cars: Array[Dictionary] = []
+	var visible_cars := _visible_contacts
+	visible_cars.clear()
 	for car in civilians:
 		if car.mesh.visible:
 			visible_cars.append(car)
@@ -2178,6 +2202,8 @@ func _contact(car: Dictionary, old_at: float, old_x: float, last_at: float, last
 			dynamics.apply_impulse(normal * impulse, relative)
 			if other:
 				NpcDriver.apply_impact(car, -normal * impulse, other_arm)
+				if _lan_driving and not lan.is_host():
+					lan_traffic.report_hit(car, -normal * impulse, other_arm)
 			elif other_inverse_mass > 0.0:
 				car.speed = clampf(float(car.speed) - (normal * impulse).dot(forward) * other_inverse_mass, 0, 50)
 			impact = maxf(impact, minf(0.9, impulse / float(dynamics.profile["mass"]) * 0.07))
@@ -2317,6 +2343,8 @@ func _build_lan() -> void:
 	lan = LanSession.new()
 	lan.car_count = CAR_DATA.size()
 	lan.name = "LanSession"
+	lan_traffic.name = "SharedTraffic"
+	add_child(lan_traffic)
 	add_child(lan)
 	lan.status_changed.connect(_on_lan_status)
 	lan.session_ready.connect(_on_lan_ready)
@@ -2342,7 +2370,7 @@ func _host_lan(room_name := "Salon NIGHTSHIFT", code := "", infinite := false, o
 		ui.set_lan_state("error", "Règle la sauvegarde en attente avant d’ouvrir un salon.")
 		return
 	var id := Crypto.new().generate_random_bytes(16).hex_encode()
-	var result := lan.host(LanSession.PORT, selected, id, code, infinite, _route_rng.randi(),miami_selected)
+	var result := lan.host(LanSession.PORT, selected, id, code, infinite, _route_rng.randi(),miami_selected,traffic_option.button_pressed)
 	if result == OK:
 		server_browser.advertise(lan, room_name, online)
 	else:

@@ -159,6 +159,12 @@ func _run() -> void:
 	_styles()
 	_yield_and_blind_spot()
 	_throttle_and_emergency()
+	_cars.clear()
+	var car := _car(-1, 160.0, 30.0)
+	car.target_lane = 0
+	_driver_ai.observe(_cars, Vector4(147.0, -3.5, PLAYER_300_KMH, 0.0), HALF_EXTENTS, ROAD_END)
+	_driver_ai.plan(car, _driver_ai.leader(car), 2.0)
+	_expect(car.move_at < 0.0, "A signalled car steered at the last instant.")
 	_closed_loop_pass()
 	_staggered_control()
 	print("TRAFFIC_PRESSURE_QA_OK" if _failed == 0 else "TRAFFIC_PRESSURE_QA_FAILED")

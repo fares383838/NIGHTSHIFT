@@ -15,6 +15,7 @@ func _run() -> void:
 	game._select_car(0)
 	if hosting:
 		game.miami_selected = "--miami-voyage" in OS.get_cmdline_user_args()
+		game.traffic_option.button_pressed = true
 		game._host_lan("QA", "", game.miami_selected)
 		if not await _wait_for(func() -> bool: return game.lan.is_ready(), "client ready"):
 			return
@@ -27,7 +28,11 @@ func _run() -> void:
 		return
 	if not await _wait_for(func() -> bool: return game.state == "running", "rolling start handoff"):
 		return
-	assert(not game.traffic_enabled)
+	assert(game.traffic_enabled == game.world.endless)
+	if game.traffic_enabled:
+		if not await _wait_for(func() -> bool: return game.traffic[0].mesh.visible and game.traffic[0].speed > 5.0, "shared moving traffic"):
+			return
+		print("SHARED_TRAFFIC slot=0 spawn=",game.traffic[0].spawn_id," speed=",game.traffic[0].speed)
 	if "--miami-voyage" in OS.get_cmdline_user_args():
 		if not game.world.miami or not game.world.endless:
 			push_error("Wrong LAN route")
@@ -62,6 +67,27 @@ func _run() -> void:
 			and not game._remote_car._rig._golf_rear_lamps._braking and game._remote_car._indicator == 0)
 	if not await _wait_for(lights_off, "remote lights off"):
 		return
+	if game.traffic_enabled:
+		# Bring one host-owned slot to the guest and verify the contact reaches authority.
+		var subject: Dictionary = game.traffic[0]
+		if hosting:
+			if not await _wait_for(func() -> bool: return game.traffic_ai.guest_present and game.traffic_ai.guest_state.z > 20.0, "guest road telemetry"):
+				return
+			var guest: Vector4 = game.traffic_ai.guest_state
+			game._place_traffic(subject, guest.x + 9.0, 0)
+			subject.speed = 4.0
+			subject.base_speed = 4.0
+			game.NpcDriver.reset(subject, game.world)
+			if not await _wait_for(func() -> bool: return subject.motion == game.NpcDriver.Motion.SLIDE, "guest impact applied to host traffic"):
+				return
+			print("LAN_GUEST_COLLISION_OK slot=", subject.slot)
+		else:
+			_key(KEY_S, false)
+			var original_penalty: float = game.penalty
+			_key(KEY_Z, true)
+			if not await _wait_for(func() -> bool: return game.penalty > original_penalty, "guest physically contacted shared traffic"):
+				return
+		await create_timer(0.25).timeout
 	if hosting:
 		await create_timer(0.5).timeout
 		game._leave_lan()

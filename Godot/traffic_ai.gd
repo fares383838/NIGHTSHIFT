@@ -48,10 +48,14 @@ const CATEGORY_OFFSETS := {
 
 var _lane_width: float
 var _cells: Dictionary = {}
+var _spare_cells: Array[Array] = []
+var _nearby: Array[Dictionary] = []
 var _max_vehicle_speed := 0.0
 var _max_vehicle_half := 0.0
 var _reactions := RandomNumberGenerator.new()
 var _player := Vector4.ZERO # Station, lateral position, longitudinal and lateral velocity.
+var guest_present := false
+var guest_state := Vector4.ZERO
 var _player_half := Vector2.ZERO # Length and width projected onto the road axes.
 var _route_end := 0.0
 var adaptive := false
@@ -71,6 +75,10 @@ func observe(cars: Array[Dictionary], player_state: Vector4, player_half: Vector
 	_player = player_state
 	_player_half = player_half
 	_route_end = route_end
+	for key in _cells:
+		var bucket: Array = _cells[key]
+		bucket.clear()
+		_spare_cells.append(bucket)
 	_cells.clear()
 	_max_vehicle_speed = 0.0
 	_max_vehicle_half = 0.0
@@ -84,18 +92,18 @@ func index_spawn(car: Dictionary) -> void:
 	live_count += 1
 	var cell := floori(float(car.at) / CELL_LENGTH)
 	if not _cells.has(cell):
-		_cells[cell] = []
+		_cells[cell] = [] if _spare_cells.is_empty() else _spare_cells.pop_back()
 	_cells[cell].append(car)
 	_max_vehicle_speed = maxf(_max_vehicle_speed, float(car.speed))
 	_max_vehicle_half = maxf(_max_vehicle_half, float(car.length) * 0.5)
 
 
 func _neighbors(at: float, reach: float) -> Array[Dictionary]:
-	var nearby: Array[Dictionary] = []
+	_nearby.clear()
 	for cell in range(floori((at - reach) / CELL_LENGTH), floori((at + reach) / CELL_LENGTH) + 1):
 		if _cells.has(cell):
-			nearby.append_array(_cells[cell])
-	return nearby
+			_nearby.append_array(_cells[cell])
+	return _nearby
 
 
 func active(car: Dictionary) -> bool:
@@ -133,13 +141,14 @@ func configure_driver(car: Dictionary, lane: int, sample: float, pressure: float
 	car.control_tick = -1
 	car.control_tier = -1
 	car.yield_phase = YieldPhase.NONE
+	car.guest_yield = false
 	car.yield_until = 0.0
 	car.next_flash = 0.0
 	car.flash_speed_bias = 0.0
 	car.flash_until = 0.0
 
 
-func request_yield(clock: float, rng: RandomNumberGenerator = null) -> bool:
+func request_yield(clock: float, rng: RandomNumberGenerator = null, guest := false) -> bool:
 	if _player.z < 6.0 or absf(_player.y - PASSING_LANE * _lane_width) > _lane_width * 0.5:
 		return false
 	var nearest: Dictionary = {}
@@ -170,6 +179,7 @@ func request_yield(clock: float, rng: RandomNumberGenerator = null) -> bool:
 	nearest.next_flash = clock + FLASH_REPEAT_DELAY
 	var roll := (rng if rng != null else _reactions).randf()
 	if roll < chance:
+		nearest.guest_yield = guest
 		nearest.yield_phase = YieldPhase.AWAIT_GAP
 		nearest.yield_until = clock + FLASH_GAP_WINDOW
 		if gap_open:
@@ -204,6 +214,12 @@ func leader(car: Dictionary) -> Vector2:
 	var player_in_path := _player_crosses(x, half_width)
 	if player_gap > 0.0 and (player_in_path or (merging and _player_near_lane(target))):
 		closest = Vector2(player_gap - half_length - _player_half.x, _player.z)
+	if guest_present:
+		var gap := guest_state.x - at
+		if gap > 0.0 and (_crosses(guest_state, x, half_width + 1.15) or (merging and _near_lane(guest_state, target))):
+			gap -= half_length + 2.6
+			if gap < closest.x:
+				closest = Vector2(gap, guest_state.z)
 	for other in _neighbors(at, 120.0):
 		var gap := float(other.at) - at
 		if gap <= 0.0 or gap >= 120.0 or not active(other):
@@ -296,7 +312,16 @@ func plan(car: Dictionary, ahead: Vector2, clock: float) -> void:
 	var merge_time: float = MERGE_TIMES[style]
 	var closure := _player.z - velocity
 	var rear_gap := at - _player.x
-	var rear_threat := _rear_approach(car, closure, rear_gap)
+	var guest_behind := guest_present and _near_lane(guest_state, lane) and guest_state.x < at
+	var guest_closure := guest_state.z - velocity
+	if guest_behind and guest_closure > 6.0:
+		var guest_gap := at - guest_state.x
+		if not _player_near_lane(lane) or closure <= 6.0 or rear_gap <= 0.0 or guest_gap / guest_closure < rear_gap / closure:
+			closure = guest_closure
+			rear_gap = guest_gap
+	var rear_threat := _rear_approach(car, _player.z - velocity, at - _player.x)
+	if guest_behind and guest_closure > 13.0 and guest_state.z > 62.0:
+		rear_threat = maxf(rear_threat, 1.0 - smoothstep(0.45, 2.35, (at - guest_state.x - float(car.length)*0.5 - 2.6) / guest_closure))
 	var rear_bumper_gap := rear_gap - float(car.length) * 0.5 - _player_half.x
 	if float(car.flash_speed_bias) < 0.0 and (rear_bumper_gap <= maxf(12.0, closure * 2.0) or not _player_near_lane(lane)):
 		# Cancel courtesy braking as soon as its rear margin is lost.
@@ -312,6 +337,11 @@ func plan(car: Dictionary, ahead: Vector2, clock: float) -> void:
 			_end_yield(car, clock)
 			return
 		if float(car.move_at) < 0.0 and clock >= float(car.signal_at) + signal_time:
+			# Once alongside, hold the indicated lane until the player clears.
+			var overlap_time := (rear_gap - float(car.length) * 0.5 - _player_half.x) / maxf(closure, 0.01)
+			var alongside := absf(rear_gap) < float(car.length) * 0.5 + _player_half.x + 2.0
+			if (_player_near_lane(lane) or guest_behind) and (alongside or (closure > 6.0 and overlap_time >= 0.0 and overlap_time < 1.0)):
+				return
 			if lane_open(car, target, at, velocity, merge_time):
 				car.move_at = clock
 			else:
@@ -326,11 +356,9 @@ func plan(car: Dictionary, ahead: Vector2, clock: float) -> void:
 	car.next_check = clock + DECISION_INTERVAL * DECISION_SCALES[style]
 	var horizon := signal_time + merge_time
 	var flash_cooldown := clock < float(car.get("next_flash", 0.0))
-	if (not flash_cooldown or rear_threat > 0.40) and closure > 6.0 and rear_gap > 0.0 and rear_gap < 18.0 + closure * (horizon + 0.65) and _player_near_lane(lane):
+	if (not flash_cooldown or rear_threat > 0.40) and closure > 6.0 and rear_gap > 0.0 and rear_gap < 18.0 + closure * (horizon + 0.65) and (_player_near_lane(lane) or guest_behind):
 		if lane < 1 and lane_open(car, lane + 1, at, velocity, horizon):
 			_begin_signal(car, lane + 1, clock)
-		elif lane == 1 and rear_threat > 0.45 and lane_open(car, 0, at, velocity, horizon):
-			_begin_signal(car, 0, clock)
 		return
 	if flash_cooldown or clock < float(car.next_change):
 		return
@@ -350,11 +378,12 @@ func _plan_yield(car: Dictionary, lane: int, at: float, speed: float, clock: flo
 	var phase := int(car.get("yield_phase", YieldPhase.NONE))
 	if phase == YieldPhase.NONE:
 		return false
-	if clock >= float(car.yield_until):
+	var requester := guest_state if car.get("guest_yield", false) else _player
+	if clock >= float(car.yield_until) or (car.get("guest_yield", false) and not guest_present):
 		_end_yield(car, clock)
 		return false
 	if phase == YieldPhase.AWAIT_GAP:
-		if _player.x > at or at - _player.x > FLASH_SCAN_DISTANCE * 1.55:
+		if requester.x > at or at - requester.x > FLASH_SCAN_DISTANCE * 1.55:
 			_end_yield(car, clock)
 			return false
 		if lane_open(car, PASSING_LANE + 1, at, speed, horizon):
@@ -362,7 +391,7 @@ func _plan_yield(car: Dictionary, lane: int, at: float, speed: float, clock: flo
 			car.yield_phase = YieldPhase.MOVING_RIGHT
 	elif phase == YieldPhase.AWAIT_PASS and lane != PASSING_LANE:
 		var passed_clearance := float(car.length) * 0.5 + _player_half.x + 16.0
-		if _player.x - at >= passed_clearance and lane_open(car, PASSING_LANE, at, speed, horizon):
+		if requester.x - at >= passed_clearance and lane_open(car, PASSING_LANE, at, speed, horizon):
 			_begin_signal(car, PASSING_LANE, clock)
 			car.yield_phase = YieldPhase.RETURNING
 	return true
@@ -430,6 +459,9 @@ func lane_open(subject: Dictionary, lane: int, at: float, velocity: float,
 	if _player_near_lane(lane) and not _has_clearance(_player.x - at, _player.z,
 			velocity, front_speed, half_length + _player_half.x, horizon, extra_front):
 		return false
+	if guest_present and _near_lane(guest_state, lane) and not _has_clearance(guest_state.x - at, guest_state.z,
+			velocity, front_speed, half_length + 2.6, horizon, extra_front):
+		return false
 	# Bound the query with the worst possible closing distance in either direction.
 	var reach := half_length + _max_vehicle_half + FOLLOW_CLEARANCE + maxf(
 		front_speed * (0.45 + horizon) + extra_front,
@@ -475,16 +507,23 @@ func _occupies_path(car: Dictionary, lane_x: float, half_width: float, future_x:
 
 
 func _player_near_lane(lane: int) -> bool:
+	return _near_lane(_player, lane)
+
+
+func _near_lane(driver: Vector4, lane: int) -> bool:
 	var center := float(lane) * _lane_width
-	var projected := _player.y + clampf(_player.w * 0.75, -_lane_width, _lane_width)
+	var projected := driver.y + clampf(driver.w * 0.75, -_lane_width, _lane_width)
 	var reach := _lane_width * 0.5 + minf(_player_half.y, 1.25) * 0.40
-	return center >= minf(_player.y, projected) - reach and center <= maxf(_player.y, projected) + reach
+	return center >= minf(driver.y, projected) - reach and center <= maxf(driver.y, projected) + reach
 
 
 func _player_crosses(x: float, half_width: float) -> bool:
-	var projected := _player.y + clampf(_player.w * 0.55, -_lane_width, _lane_width)
-	var reach := half_width + _player_half.y + 0.25
-	return x >= minf(_player.y, projected) - reach and x <= maxf(_player.y, projected) + reach
+	return _crosses(_player, x, half_width + _player_half.y + 0.25)
+
+
+func _crosses(driver: Vector4, x: float, reach: float) -> bool:
+	var projected := driver.y + clampf(driver.w * 0.55, -_lane_width, _lane_width)
+	return x >= minf(driver.y, projected) - reach and x <= maxf(driver.y, projected) + reach
 
 
 func _rear_approach(car: Dictionary, closure: float, gap: float) -> float:

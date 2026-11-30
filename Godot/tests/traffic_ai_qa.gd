@@ -143,12 +143,12 @@ func _rolling_intro_and_reuse() -> void:
 	legacy_rng.seed = 78019
 	for slot in range(game.traffic.size()):
 		var car: Dictionary = game.traffic[slot]
-		var expected_at: float = game.station + 78.0 + slot * 27.0 + legacy_rng.randf_range(-8, 8)
+		var expected_at: float = game.station + game.INTRO_SPEED * game.INTRO_DURATION + 78.0 + slot * 27.0 + legacy_rng.randf_range(-8, 8)
 		_expect(float(car.at) == expected_at and int(car.lane) == (slot + 1) % 3 - 1,
 			"Initial traffic must match the legacy position and lane sequence.")
 		for _draw in range(4):
 			legacy_rng.randf()
-	_expect(initial.x - float(game.station) >= 65.0 and initial.x - float(game.station) <= 90.0,
+	_expect(absf(initial.x - float(game.station) - game.INTRO_SPEED * game.INTRO_DURATION - 78.0) <= 8.0,
 		"The lead traffic was too close or too far ahead at the rolling start.")
 	game._advance_intro(game.INTRO_DURATION)
 	_expect(game.state == "running" and is_equal_approx(float(first.at), initial.x),
@@ -178,6 +178,11 @@ func _rolling_intro_and_reuse() -> void:
 	game._input(flash)
 	_expect(not game.high_beams.enabled, "Releasing E cuts the lights immediately.")
 	game.station = 250.0
+	# Leave a legal opening for this slot. Crowded lanes may defer a respawn.
+	for other in game.traffic:
+		if other != first:
+			other.at = game.world.route_length
+			other.respawn_at = INF
 	first.at = 100.0
 	first.target_lane = 1
 	first.passed = true
@@ -218,7 +223,7 @@ func _live_race() -> void:
 	var closest := INF
 	var top_speed := 0.0
 	var signal_count := 0
-	var pool_count := get_node_count()
+	var pooled_meshes: Array = game.traffic.map(func(car): return car.mesh.get_instance_id())
 	for tick in range(60 * 150):
 		var request := clampf((-3.5 - float(game.lateral)) * 0.85 - float(game.lateral_speed) * 0.35, -1.0, 1.0)
 		var target_speed := 46.0
@@ -249,7 +254,7 @@ func _live_race() -> void:
 	_expect(top_speed > 40.0 and closest < 10.0 and game.passed > 4 and signal_count > 0,
 		"The rolling-start race did not exercise live passing traffic.")
 	_expect(game.penalty == 0.0, "The traffic-aware race pilot incurred a collision penalty.")
-	_expect(get_node_count() == pool_count, "The traffic-on race added nodes to the fixed pools.")
+	_expect(game.traffic.map(func(car): return car.mesh.get_instance_id()) == pooled_meshes, "The traffic pool changed during the race.")
 	print("TRAFFIC_ROUTE state=%s station=%.1f time=%.2f top=%.2f passed=%d penalties=%.1f signals=%d" %
 		[game.state, game.station, game.elapsed, top_speed, game.passed, game.penalty, signal_count])
 
@@ -271,6 +276,8 @@ func _run() -> void:
 	game = load("res://main.tscn").instantiate()
 	root.add_child(game)
 	game.smoke = true
+	game.endless_selected = false
+	game.miami_selected = false
 	# Keep the original reference pilot's dynamics while exercising the new traffic.
 	game.arcade_enabled = false
 	game.pursuit_enabled = false

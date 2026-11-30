@@ -86,6 +86,16 @@ func _test_pursuit() -> void:
 	assert(system.level == 4 and system.units.size() == Pursuit.POOL_SIZE)
 	assert(first_barrier_gap > 230.0)
 	assert(get_node_count() == before)
+	game.world.select_route(true, 717)
+	system.reset()
+	station = 300.0
+	for tick in range(760):
+		station += 84.0 * STEP
+		system.advance(STEP, Vector4(station, 0.0, 84.0, 0.0), 4000.0, no_traffic, 3.5,
+			Callable(), game.world)
+		assert(not system.barrier.active and not system.barrier.mesh.visible)
+	assert(system.level == 4)
+	print("ENDLESS_NO_ROADBLOCK_OK")
 	var disengage_ticks := ceili((Pursuit.SIGHT_LOSS_TIME + Pursuit.SEARCH_TIME + Pursuit.COOLDOWN_TIME + 2.0) / STEP)
 	for tick in range(disengage_ticks):
 		system.advance(STEP, Vector4(3980.0, 0.0, 0.0, 0.0), 4000.0, no_traffic, 3.5)

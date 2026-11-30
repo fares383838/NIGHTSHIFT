@@ -538,7 +538,7 @@ func _resolve_barriers() -> void:
 			var friction := clampf(-sliding / dynamics.effective_inverse_mass(contact, road_forward), -impulse * 0.28, impulse * 0.28)
 			dynamics.apply_impulse(road_forward * friction, contact)
 			impact = maxf(impact, minf(0.75, impulse / float(dynamics.profile["mass"]) * 0.1))
-			if approaching < -4.8:
+			if approaching < -4.8 and not world.endless:
 				_run_crashed = true
 				if damage_delay <= 0.0 and (arcade_enabled or pursuit_enabled):
 					_register_run_contact()

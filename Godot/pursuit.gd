@@ -114,7 +114,11 @@ func advance(dt: float, player: Vector4, route_end: float, traffic: Array[Dictio
 	if phase == Phase.SEARCH or phase == Phase.COOLDOWN:
 		aim.x = _search_station(route_end)
 	_update_team(dt, player, aim, route_end, traffic, lane_width, drive)
-	_update_barrier(dt, player, aim, route_end, traffic, lane_width)
+	if world is WanganWorld and world.endless:
+		if barrier.get("active", false):
+			_deactivate(barrier)
+	else:
+		_update_barrier(dt, player, aim, route_end, traffic, lane_width)
 
 
 func _add_heat(amount: float) -> void:

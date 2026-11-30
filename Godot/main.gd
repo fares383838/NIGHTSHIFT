@@ -84,8 +84,8 @@ const ACCENT = Color("#ff9364")
 const TEXT = Color("#fff5eb")
 const SECONDARY = Color("#c0c9d1")
 const LANE = 3.5
-const INTRO_DURATION := 3.5
-const INTRO_SPEED := 25.0  # m/s
+const INTRO_DURATION := 3.8
+const INTRO_SPEED := 100.0 / 3.6  # m/s
 const SAVE_PATH = "user://wangan.cfg"
 const DISPLAY_FONT = "res://assets/BarlowCondensed-BoldItalic.ttf"
 const LABEL_FONT = "res://assets/BarlowCondensed-SemiBold.ttf"
@@ -173,6 +173,8 @@ var looking_back := false
 var camera_preference := 0
 var state := "menu"
 var _paused_from := "running"
+var _intro_fill := OmniLight3D.new()
+var _intro_whoosh := AudioStreamPlayer.new()
 var _intro_time := 0.0
 var _hud_fade: Tween
 var rng := RandomNumberGenerator.new()
@@ -309,6 +311,14 @@ func _ready() -> void:
 	chassis.name = "Chassis"
 	player.add_child(chassis)
 	add_child(camera)
+	camera.add_child(_intro_fill)
+	_intro_fill.position = Vector3(-0.65,1.05,0.38)
+	_intro_fill.light_color = Color("#ffe5dc")
+	_intro_fill.light_energy = 1.8
+	_intro_fill.light_specular = 0.5
+	_intro_fill.light_volumetric_fog_energy = 0.0
+	_intro_fill.omni_range = 7.0
+	_intro_fill.hide()
 	camera.current = true
 	camera.near = 0.12
 	camera.far = RenderQuality.MOBILE_FAR[mobile_profile] if mobile_profile >= 0 else RenderQuality.RACE_FAR_PC
@@ -1216,6 +1226,7 @@ func _start(with_intro: bool = false) -> void:
 		set_indicator(GolfRearLamps.Indicator.OFF)
 		cockpit.reset()
 	_reset_dynamics(INTRO_SPEED if with_intro else (0.0 if _lan_driving else 27.0))
+	ui.intro_go.hide()
 	ui.live_hud.reset_run()
 	elapsed = 0.0
 	penalty = 0.0
@@ -1272,69 +1283,98 @@ func _advance_intro(dt: float) -> void:
 		dynamics.wheel_angles[i] = fposmod(dynamics.wheel_angles[i] + dynamics.wheel_omega[i] * step, TAU)
 	_update_player_pose(step)
 	var t := _intro_time
-	var blip := sin(PI * clampf((t - 0.35) / 0.48, 0.0, 1.0))
+	_intro_fill.visible = t < 2.8
+	var blip := sin(PI * clampf((t - 2.06) / 0.42, 0.0, 1.0))
 	gas_input = blip > 0.05
 	dynamics.throttle = blip * 0.72
 	engine_rpm = minf(redline_rpm, dynamics.engine_rpm + blip * 1100.0)
-	if t - step < 0.83 and t >= 0.83:
+	if t - step < 1.0 and t >= 1.0 and t < 1.16 and sound_enabled:
+		_intro_whoosh.play()
+	if t - step < 2.48 and t >= 2.48:
 		arcade_feel.flame_time = 0.16
 	arcade_feel.advance(step, gear, gear, 0.0, false, mobile_profile == 0)
-	low_beams.visible = t >= 2.03
-	high_beams.set_running_lights(t >= 2.03)
-	high_beams.set_enabled(t >= 2.03 and t < 2.20)
+	low_beams.visible = t >= 0.32
+	high_beams.set_running_lights(t >= 0.32)
+	high_beams.set_enabled(t >= 0.32 and t < 0.48)
 	if _lan_driving:
 		lan.station = world.station_origin + station
 		lan.publish(step, player.global_transform, INTRO_SPEED, 0.0, _lan_light_bits(), indicator_mode)
-	_rolling_camera(forward)
-	if t >= 3.12:
-		hud.show()
-		hud.modulate.a = smoothstep(3.12, INTRO_DURATION, t)
+	_rolling_camera()
 	ui.update_intro(t / INTRO_DURATION)
 	if t >= INTRO_DURATION:
 		_finish_intro()
 
 
-func _rolling_camera(forward: Vector3) -> void:
+func _rolling_camera() -> void:
 	var t := _intro_time
-	var rear := smoothstep(0.0, 1.2, t)
-	var front := smoothstep(1.2, 2.4, t)
-	var return_arc := smoothstep(2.4, 3.38, t)
-	var settle := smoothstep(2.65, INTRO_DURATION, t)
-	var inside := camera_mode == CAMERA_COCKPIT
 	var info: Dictionary = CAR_DATA[selected]
-	var half_length := float(info.length) * 0.5
-	var half_width := float(info.width) * 0.5
-	var right := forward.cross(Vector3.UP).normalized()
-	var side := 1.0 if lateral <= 0.0 else -1.0
-	var angle := 2.69 - 0.36 * rear - 1.77 * front
-	if not inside and camera_mode != 1:
-		angle += (PI - angle) * return_arc
-	var base := player.position
-	var shot := base + forward * cos(angle) * (half_length + 1.25)
-	shot += right * side * sin(angle) * (half_width + 1.65)
-	shot.y += 0.34 + rear * 0.14 + return_arc * (1.6 if inside else 1.25)
-	var focus := base + forward * half_length * lerpf(-0.82, 0.69, front)
-	focus += right * side * half_width * 0.65 * (1.0 - front) + Vector3.UP * 0.51
-	var orbit := Transform3D(Basis.looking_at(focus - shot), shot)
-	var lens := lerpf(48.0, 53.0, front)
-	camera.near = 0.06
-	if settle > 0.0:
-		if inside:
-			cockpit.set_active(t >= 3.05)
-			cockpit.place_camera(camera, speed)
-			camera.fov += speed_feel.fov_offset(camera_mode)
-			_apply_speed_vibration()
-		else:
-			_follow_camera(0.0, true)
-		orbit = orbit.interpolate_with(camera.transform, settle)
-		lens = lerpf(lens, camera.fov, settle)
-	camera.transform = orbit
+	var nose := float(info.length) * 0.5
+	var flank := float(info.width) * 0.5
+	var side := -1.0 if lateral <= 0.0 else 1.0
+	var shot: Vector3
+	var focus: Vector3
+	var lens: float
+	camera.near = 0.045
+	if t < 1.0:
+		shot = Vector3(side * (flank + 0.78 - 0.26*t), 0.43 + 0.08*t, nose + 2.15 + 0.85*t)
+		focus = Vector3(0, 0.64, nose * 0.63)
+		lens = lerpf(49, 44, t)
+	elif t < 1.9:
+		var slide := (t - 1.0) / 0.9
+		focus = Vector3(side*flank, 0.32, nose*0.60)
+		for wheel in vehicle_rig._wheels:
+			var hub := player.to_local(wheel.hub.global_position)
+			if wheel.front and hub.x*side > 0:
+				focus = hub
+				break
+		shot = Vector3(side*(flank + 1.06), focus.y - 0.06, focus.z + lerpf(0.53,-0.37,slide))
+		lens = lerpf(55, 50, slide)
+	elif t < 2.8:
+		var glide := (t - 1.9) / 0.9
+		var outlets: Array = info.get("exhausts", [])
+		focus = Vector3(-0.58,0.27,-nose + 0.09) if outlets.is_empty() else outlets[0]
+		shot = focus + Vector3(signf(focus.x)*(0.58 + glide*0.16),0.12,-1.26-glide*0.22)
+		lens = lerpf(47, 51, glide)
+	else:
+		_rolling_handoff(t-2.8, nose, flank)
+		return
+	camera.global_position = player.to_global(shot)
+	camera.look_at(player.to_global(focus),Vector3.UP)
 	camera.fov = lens
+
+
+func _rolling_handoff(u: float, nose: float, flank: float) -> void:
+	var inside := camera_mode == CAMERA_COCKPIT
+	var behind := Vector3(0.32,0.82,-nose-2.4)
+	var rear_pose := Transform3D(Basis.looking_at(player.to_global(Vector3(0,0.74,-nose*0.65))-player.to_global(behind)),player.to_global(behind))
+	if inside:
+		cockpit.set_active(u >= 0.60)
+		cockpit.place_camera(camera,speed)
+		camera.fov += speed_feel.fov_offset(camera_mode)
+		_apply_speed_vibration()
+	else:
+		_follow_camera(0,true)
+	var destination := camera.global_transform
+	var blend := smoothstep(0.0,1.0,u)
+	var pose := rear_pose.interpolate_with(destination,blend)
+	if inside or camera_mode == 1:
+		# Travel around the rear quarter and enter laterally through the driver's window.
+		var eye := player.to_local(destination.origin)
+		var outside := (1.0 if eye.x>=0 else -1.0)*(flank+0.65)
+		var path := Vector3(lerpf(behind.x,outside,smoothstep(0,.32,u)),lerpf(behind.y,eye.y,smoothstep(.06,.42,u)),lerpf(behind.z,eye.z,smoothstep(.29,.76,u)))
+		path.x = lerpf(path.x,eye.x,smoothstep(.76,1.,u))
+		if camera_mode == 1:
+			path.y += 0.67*sin(PI*smoothstep(.30,1.,u))
+		pose.origin = player.to_global(path)
+	camera.global_transform = pose
+	camera.fov = lerpf(49.0,camera.fov,blend)
 
 
 func _finish_intro() -> void:
 	if state != "intro":
 		return
+	_intro_fill.hide()
+	_intro_whoosh.stop()
 	low_beams.show()
 	high_beams.set_running_lights(true)
 	high_beams.set_enabled(false)
@@ -1354,7 +1394,10 @@ func _finish_intro() -> void:
 	hud.show()
 	touch.visible = using_touch
 	_hud_fade = create_tween()
-	_hud_fade.tween_property(hud, "modulate:a", 1.0, 0.24)
+	ui.intro_go.visible = _intro_time >= INTRO_DURATION
+	_hud_fade.tween_property(hud, "modulate:a", 1.0, 0.12)
+	_hud_fade.tween_interval(0.38)
+	_hud_fade.tween_callback(ui.intro_go.hide)
 
 
 func _follow_camera(dt: float, snap: bool) -> void:
@@ -2243,6 +2286,7 @@ func _sweep_rectangles(start: Vector2, end: Vector2, player_half: Vector2,
 
 
 func _reset_held() -> void:
+	_intro_fill.hide()
 	if is_instance_valid(low_beams):
 		low_beams.show()
 		high_beams.set_running_lights(true)
@@ -2515,6 +2559,9 @@ func _update_hud() -> void:
 
 
 func _build_audio() -> void:
+	_intro_whoosh.stream = preload("res://assets/audio/intro_cut.wav")
+	_intro_whoosh.volume_db = -12.0
+	add_child(_intro_whoosh)
 	if smoke or not capture_path.is_empty() or DisplayServer.get_name() == "headless":
 		return
 	engine_audio = VehicleAudio.new()

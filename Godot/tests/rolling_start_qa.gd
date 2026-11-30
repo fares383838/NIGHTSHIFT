@@ -31,21 +31,31 @@ func run() -> void:
 				var prior: Transform3D=game.player.global_transform.affine_inverse()*game.camera.global_transform
 				var peak_move:=0.
 				var peak_angle:=0.
-				for frame in range(1,212):
+				var cuts := 0
+				for frame in range(1,231):
+					var before: float=game._intro_time
 					game._advance_intro(1./60.)
 					var pose: Transform3D=game.player.global_transform.affine_inverse()*game.camera.global_transform
-					peak_move=maxf(peak_move,pose.origin.distance_to(prior.origin))
-					peak_angle=maxf(peak_angle,rad_to_deg(pose.basis.get_rotation_quaternion().angle_to(prior.basis.get_rotation_quaternion())))
+					var after: float=game._intro_time
+					var cut := (before<1.0 and after>=1.0) or (before<1.9 and after>=1.9) or (before<2.8 and after>=2.8)
+					var displacement := pose.origin.distance_to(prior.origin)
+					if cut:
+						cuts+=1
+						check(displacement>1.0,"missing cut")
+					else:
+						peak_move=maxf(peak_move,displacement)
+						peak_angle=maxf(peak_angle,rad_to_deg(pose.basis.get_rotation_quaternion().angle_to(prior.basis.get_rotation_quaternion())))
 					prior=pose
-					if frame==51: check(game.arcade_feel.flame_time>0,"exhaust")
-					if frame==125: check(game.low_beams.visible and game.high_beams.enabled,"flash")
-					if frame==150: check(not game.high_beams.enabled,"dipped beams")
-					if not shots.is_empty() and code=="C63" and mode==3 and frame in [50,126,196,210]:
-						for warm in 4: await RenderingServer.frame_post_draw
-						root.get_texture().get_image().save_png(shots.path_join("intro-%s-%d.png"%[miami,frame]))
+					if frame==152: check(game.arcade_feel.flame_time>0,"exhaust")
+					if frame==22: check(game.low_beams.visible and game.high_beams.enabled,"flash")
+					if frame==50: check(not game.high_beams.enabled,"dipped beams")
+					if game.state=="intro": check(not game.hud.visible,"cinematic HUD")
+					if not shots.is_empty() and miami and mode==3 and frame in [25,90,152,174,227]:
+						for warm in 5: await RenderingServer.frame_post_draw
+						root.get_texture().get_image().save_png(shots.path_join("%s-%03d.png"%[code,frame]))
 					if game.state=="running": break
-				check(game.state=="running" and absf(game.station-initial-87.5)<.01 and game.hud.visible,"handoff")
-				check(peak_move<.5 and peak_angle<18.,"camera discontinuity: %.3fm %.2fdeg"%[peak_move,peak_angle])
+				check(game.state=="running" and cuts==3 and absf(game.station-initial-100./3.6*3.8)<.01 and game.hud.visible,"handoff")
+				check(peak_move<.65 and peak_angle<18.,"camera discontinuity: %.3fm %.2fdeg"%[peak_move,peak_angle])
 				var end: Transform3D=game.camera.transform
 				game._follow_camera(0,true)
 				check(end.origin.distance_to(game.camera.position)<.001 and end.basis.is_equal_approx(game.camera.basis),"final pose")

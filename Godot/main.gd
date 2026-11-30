@@ -1376,7 +1376,7 @@ func _follow_camera(dt: float, snap: bool) -> void:
 	_camera_anchor = base
 	var clock := Time.get_ticks_msec() * 0.001
 	var spring_lift := float(vehicle_rig._heave) * 0.32 if vehicle_rig else 0.0
-	var vibration := sin(station * 2.3) * minf(speed * 0.00012, 0.007) + sin(clock * 42.0) * impact * 0.045 + spring_lift
+	var vibration := sin(station * 2.3) * minf(speed * 0.00006, 0.0035) + sin(clock * 42.0) * impact * 0.045 + spring_lift
 	var desired := base - heading * behind + Vector3.UP * (height + vibration)
 	var ahead := minf(station + 15.0 + speed * 0.18, world.simulation_limit)
 	var target: Vector3 = world.point_at(ahead, lateral * 0.94) + Vector3.UP * look_height + right * lateral_speed * 0.10

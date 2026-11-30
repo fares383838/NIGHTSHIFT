@@ -3,7 +3,7 @@ extends RefCounted
 
 const FOV_BONUS := [17.0, 12.0, 15.0, 8.0]
 const SHAKE_SCALE := [1.0, 0.82, 0.88, 0.58]
-const SHAKE_STRENGTH := 0.75
+const SHAKE_STRENGTH := 0.375
 var _fov_gain := 0.0
 var _shake_gain := 0.0
 var _phase := 0.0

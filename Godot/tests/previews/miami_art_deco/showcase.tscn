@@ -1,0 +1,105 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/environment/miami_buildings/ocean_drive_palms.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/environment/miami_buildings/surfside_resort.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/environment/miami_buildings/south_beach_hotel.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/environment/miami_buildings/the_tropics.tscn" id="4"]
+[ext_resource type="PackedScene" path="res://scenes/environment/miami_buildings/marina_bay.tscn" id="5"]
+[ext_resource type="PackedScene" path="res://scenes/environment/miami_buildings/flamingo_suites.tscn" id="6"]
+[ext_resource type="Shader" path="res://miami_sky.gdshader" id="skyshader"]
+[ext_resource type="Texture2D" path="res://assets/environment/miami/sunset_clouds.png" id="clouds"]
+[ext_resource type="Script" path="res://tests/previews/miami_art_deco/promenade.gd" id="promenade"]
+
+[sub_resource type="ShaderMaterial" id="sky_mat"]
+shader = ExtResource("skyshader")
+shader_parameter/wisps = ExtResource("clouds")
+shader_parameter/sunset_dir = Vector3(-0.75, 0.12, -0.65)
+
+[sub_resource type="Sky" id="sky"]
+sky_material = SubResource("sky_mat")
+
+[sub_resource type="Environment" id="env"]
+background_mode = 2
+sky = SubResource("sky")
+ambient_light_source = 2
+ambient_light_color = Color(0.88, 0.9, 1, 1)
+ambient_light_sky_contribution = 0.13
+ambient_light_energy = 0.57
+tonemap_mode = 2
+tonemap_exposure = 1.05
+tonemap_white = 3.65
+background_energy_multiplier = 0.80
+fog_enabled = true
+fog_mode = 1
+fog_sky_affect = 0.06
+fog_depth_begin = 148.0
+fog_depth_end = 330.0
+fog_light_color = Color(0.86, 0.63, 0.64, 1)
+glow_enabled = true
+glow_intensity = 0.26
+glow_bloom = 0.0
+glow_hdr_threshold = 1.48
+ssao_radius = 1.5
+ssao_intensity = 1.25
+
+[sub_resource type="Shader" id="promenade_tile"]
+code = "shader_type spatial;
+varying vec2 tile_uv;
+void vertex(){tile_uv=(MODEL_MATRIX*vec4(VERTEX,1.0)).xz;}
+void fragment(){
+ vec2 q=tile_uv / vec2(2.6,1.4);
+ q.x+=0.5*mod(floor(q.y),2.0);
+ vec2 seam=min(fract(q),1.0-fract(q))/max(fwidth(q),vec2(0.0001));
+ float fill=smoothstep(0.0,1.1,min(seam.x,seam.y));
+ float seed=fract(sin(dot(mod(floor(q),64.0),vec2(32.1,14.2)))*1437.4);
+ ALBEDO=vec3(0.40,0.33,0.28)*(0.88+seed*0.09)*mix(0.88,1.0,fill);
+ ROUGHNESS=0.92;SPECULAR=0.18;
+}"
+
+[sub_resource type="ShaderMaterial" id="ground"]
+shader = SubResource("promenade_tile")
+
+[sub_resource type="BoxMesh" id="floor"]
+material = SubResource("ground")
+size = Vector3(860, 0.22, 380)
+
+[node name="OceanDriveMaquette" type="Node3D"]
+script = ExtResource("promenade")
+
+[node name="Atmosphere" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-36, -44, 0)
+light_color = Color(1, 0.84, 0.72, 1)
+light_energy = 1.15
+light_angular_distance = 0.65
+shadow_enabled = true
+directional_shadow_max_distance = 230.0
+
+[node name="Boardwalk" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.11, 0)
+mesh = SubResource("floor")
+
+[node name="Camera" type="Camera3D" parent="."]
+position = Vector3(4, 8.0, 99)
+rotation_degrees = Vector3(0.57, 1.32, 0)
+fov = 32.5
+
+[node name="OceanDrivePalms" parent="." instance=ExtResource("1")]
+position = Vector3(-37.3, 0, 0)
+
+[node name="SurfsideResort" parent="." instance=ExtResource("2")]
+position = Vector3(-22.3, 0, 0)
+
+[node name="SouthBeachHotel" parent="." instance=ExtResource("3")]
+position = Vector3(-6.8, 0, 0)
+
+[node name="TheTropics" parent="." instance=ExtResource("4")]
+position = Vector3(8.6, 0, 0)
+
+[node name="MarinaBay" parent="." instance=ExtResource("5")]
+position = Vector3(24.8, 0, 0)
+
+[node name="FlamingoSuites" parent="." instance=ExtResource("6")]
+position = Vector3(41.1, 0, 0)

@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_buildings/flamingo_suites.res" id="1"]
+
+[node name="FlamingoSuites" type="MeshInstance3D"]
+mesh = ExtResource("1")

@@ -1,0 +1,16 @@
+shader_type spatial;
+varying vec3 pigment;
+uniform float roughness : hint_range(0.0,1.0) = 0.8;
+uniform float metalness : hint_range(0.0,1.0) = 0.0;
+uniform float emitted = 0.0;
+uniform float grain = 0.0;
+uniform sampler2D finish_grain : repeat_enable, filter_linear_mipmap;
+void vertex() { pigment = COLOR.rgb; }
+void fragment() {
+    float variation = (texture(finish_grain, UV).r - 0.5) * grain;
+    ALBEDO = pigment * (1.0 + variation);
+    ROUGHNESS = clamp(roughness + variation, 0.26, 0.98);
+    METALLIC = metalness;
+    SPECULAR = 0.26;
+    EMISSION = emitted * pigment;
+}

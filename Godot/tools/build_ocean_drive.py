@@ -11,10 +11,6 @@ OUT = Path(__file__).resolve().parents[1] / "assets/environment/miami"
 TAU = math.tau
 WHITE, IVORY, INK = "f3dfc3", "fff0d4", "263940"
 CYAN, PINK, GOLD = "41ffe2", "ff3080", "ffba53"
-# Pure white identifies repaintable stucco in the hotel material. Trim is ivory.
-STUCCO = "ffffff"
-SIGNS = ("PALM HOTEL", "SUNSET", "OCEAN DRIVE", "MIAMI BEACH",
-         "SOUTH BEACH", "PALM TERRACE", "CLUB 80", "CORAL HOTEL")
 METAL, GLASS, BULB = "metal", "glass", "tube"
 surfaces = defaultdict(lambda: [[], [], [], []])
 modules = []
@@ -102,126 +98,6 @@ def umbrella(x,y,z,r,color):
         tint=color if i%2==0 else IVORY
         face([hub,pts[1],pts[0]],tint,"plaster")
         face([pts[0],pts[1],(pts[1][0],pts[1][1]-.14,pts[1][2]),(pts[0][0],pts[0][1]-.14,pts[0][2])],tint,"plaster")
-
-
-def hotel(style):
-    col=STUCCO
-    accent=[CYAN,PINK,GOLD,"bc7aff","ff8d5e",CYAN,PINK,GOLD][style]
-    floors=[3,4,2,5,3,2,2,4][style]
-    h=3.4+floors*2.85
-    # Front elevation is x=0. The side street elevations have their own window bays.
-    box(7,h/2,0,14,h,29,col)
-    box(6,h+.28,0,15,.56,30,IVORY)
-    # Different masses read from the highway even before lettering is legible.
-    if style == 0:  # Rounded Streamline corner, continuous bands of glass.
-        disc(1,0,7,3.05,h+.75,col,sides=20)
-    elif style == 1:  # Stepped ziggurat with a narrow illuminated crown.
-        for i in range(3):
-            box(6,h+.8+i*1.45,0,12-i*2,1.45,21-i*5,col)
-    elif style == 2:  # Low glass pavilion with a long projecting roof.
-        box(4,h+.65,0,16,.42,32,IVORY)
-        box(7,h+1.8,0,10,1.9,18,"a9d6db",GLASS)
-    elif style == 3:  # Asymmetric fluted Deco tower.
-        for i in range(3):
-            height=h+6.2-i*1.65
-            box(1.1,height*.5,-10+i*1.38,3,height,1.26,col)
-            box(-.44,height*.5,-10+i*1.38,.10,height,.12,accent,BULB)
-    elif style == 4:  # Twin ocean-liner drums framing a recessed entry.
-        for end in (-10,10):
-            disc(1.6,0,end,3.4,h+1.3,col,sides=16)
-            disc(1.6,h+1.32,end,3.56,.29,IVORY,sides=16)
-    elif style == 5:  # Stepped rooftop terrace with pergola and garden.
-        box(8,h+1.,3,8,2,13,col)
-        for z in (-10,-5):
-            box(4,h+1.35,z,.25,2.7,.25,WHITE)
-            box(9,h+1.35,z,.25,2.7,.25,WHITE)
-        for i in range(6):
-            box(6.5,h+2.76,-10+i,5.9,.22,.32,WHITE)
-        umbrella(3,h+.58,9,2.1,PINK)
-        for z in (-2,10):
-            disc(9,h+.59,z,1.,.58,IVORY)
-            rod((9,h+1,z),(9.35,h+4.5,z),.17,"b78967",sides=7,top=.11)
-            for leaf in range(9):
-                a=TAU*leaf/9
-                tip=(9.35+2.2*math.cos(a),h+4,z+2.2*math.sin(a))
-                base=(9.35,h+4.5,z)
-                mid=(9.35+math.cos(a),h+4.95,z+math.sin(a))
-                for side in (-1,1):
-                    edge=(mid[0]+side*.31*math.sin(a),mid[1],mid[2]-side*.31*math.cos(a))
-                    face([base,mid,edge] if side>0 else [base,edge,mid],"599e86","plaster")
-                    face([mid,tip,edge] if side>0 else [mid,edge,tip],"599e86","plaster")
-    elif style == 6:  # Club with a circular upper dance hall and cantilevered canopy.
-        disc(6,h+.4,0,6.8,2.7,"9ccbd6",GLASS,24)
-        disc(6,h+3.1,0,7.1,.45,col,sides=24)
-        for i in range(3):
-            box(-2.1,3.65+i*.35,0,5.2-i*.7,.16,20-i*1.6,accent,BULB)
-    else:  # Staggered pair of wings and vertical blade fins.
-        for z,rise in [(-8,2.4),(7,5.4)]:
-            box(7,h+rise*.5,z,10,rise,11,col)
-            box(7,h+rise,z,10.4,.32,11.4,IVORY)
-        for z in (-9,-6,-3,0,3,6,9):
-            box(-.6,h*.52,z,1.5,h*.96,.28,IVORY)
-    for floor in range(floors):
-        y=3.65+floor*2.85
-        if style in (0,4):
-            ends = (7,) if style == 0 else (-10,10)
-            for end in ends:
-                radius = 3.12 if style == 0 else 3.46
-                cx = 1 if style == 0 else 1.6
-                disc(cx,y,end,radius+.12,.25,WHITE,sides=16)
-                disc(cx,y+.27,end,radius,1.22,"80b2ba",GLASS,sides=16)
-        box(7,y-.15,0,14.6,.26,29.7,IVORY)
-        for side in (-1,1):
-            for i in range(5):
-                bx=1.6+i*2.65
-                box(bx,y+1,side*14.53,1.98,1.67,.11,INK)
-                box(bx,y+1,side*14.61,1.72,1.43,.08,"688e9a",GLASS)
-                box(bx,y+1,side*14.68,.07,1.45,.08,WHITE)
-        for i,z in enumerate((-12,-8.3,-4.6,-.9,2.8,11.8)):
-            box(-.08,y+1,z,.16,1.98,2.97,INK)
-            box(-.19,y+1,z,.12,1.78,2.68,"7b9da3",GLASS)
-            box(-.27,y+1,z,.09,1.8,.075,WHITE)
-            if style in (2,6):
-                box(-.36,y+1,z,.16,1.74,3.62,"90bfc7",GLASS)
-                continue
-            if style in (1,3,7) and i%2 == 1:
-                continue
-            box(-.75,y-.06,z,1.65,.22,3.34,WHITE)
-            box(-1.52,y+.73,z,.09,.10,3.26,IVORY,METAL)
-            for edge in (-1,1):
-                box(-.84,y+.73,z+edge*1.58,1.46,.09,.09,IVORY,METAL)
-            for rail in (-1.54,-.52,.52,1.54):
-                box(-1.52,y+.35,z+rail,.07,.72,.065,WHITE,METAL)
-    # Lobby glazing, brass mullions, interior lamps, marquee and ribbed tower.
-    for i in range(10):
-        z=-13.0+i*2.8
-        box(-.09,1.55,z,.18,2.75,2.69,INK)
-        box(-.2,1.55,z,.08,2.45,2.49,["cb8e54","748e92","da9973"][i%3],"storefront")
-        box(-.27,2.60,z,.11,.14,2.18,"ffd89c",BULB)
-        box(-.26,1.38,z,.1,.07,2.48,"ab8664",METAL)
-    box(-2,3.18,-5,5.2,.47,13,IVORY)
-    box(-4.62,3.18,-5,.08,.13,13,accent,BULB)
-    for z in (-10,.1):
-        disc(-4.05,0,z,.17,3,WHITE)
-        disc(-4.05,.2,z,.19,.25,"b38765",METAL)
-    for z in (-3,-2.4,-1.8):
-        box(-.58,h*.62,z,1.25,h*.84,.32,IVORY)
-        box(-1.22,h*.68,z,.07,h*.72,.07,accent,BULB)
-    word=SIGNS[style]
-    width=(len(word)*.84-.15)*1.18
-    # Lift signs above the cornice and contrast the tubes against enamel.
-    sign_x=-2.1 if style!=2 else -3.95
-    box(sign_x,h+1.9,1,.56,2.14,width+1.8,"487984" if style%2==0 else "945875")
-    lettering(word,sign_x-.33,h+1.34,1-width*.5,1.18,accent)
-    for yy in (h+.95,h+2.85):
-        box(sign_x-.33,yy,1,.09,.07,width+1.6,accent,BULB)
-    for z in (5.8,11.9):
-        umbrella(-4.5,.03,z,1.63,col)
-        disc(-4.5,.81,z,.68,.08,"cbab83")
-        for side in (-1,1):
-            box(-4.5,.48,z+side*.96,.65,.14,.54,"9a704f")
-            box(-4.5,.72,z+side*1.18,.65,.51,.1,col)
-            disc(-4.5,.0,z+side*.96,.08,.44,INK,METAL)
 
 
 def beach():
@@ -340,19 +216,6 @@ def sky_noise():
 
 
 if __name__=="__main__":
-    for style in range(len(SIGNS)):
-        hotel(style)
-        # Bake trim and glazing into the opaque facade surface. Alpha tags glass
-        # for the material response; no transparent pass or extra surface needed.
-        dst=surfaces["plaster"]
-        for material in (METAL, GLASS):
-            pos,norm,col,idx=surfaces.pop(material)
-            offset=len(dst[0])
-            dst[0].extend(pos)
-            dst[1].extend(norm)
-            dst[2].extend([(*rgba[:3],64) for rgba in col] if material==GLASS else col)
-            dst[3].extend(index+offset for index in idx)
-        finish("Hotel%d"%style)
     beach(); finish("BeachClub")
     street(); finish("Promenade")
     lifeguard(); finish("Lifeguard")

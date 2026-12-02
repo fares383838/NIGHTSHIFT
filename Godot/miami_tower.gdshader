@@ -26,7 +26,7 @@ void fragment(){
 	float lit=smoothstep(.70,.94,room)*(.42+.58*blinds);
 	float sill=1.-smoothstep(.10,.16,p.y);
 	// Broad rose/gold sky reflections follow the facade, not random lit-room squares.
-	vec3 pastel = mix(COLOR.rgb,vec3(1.,.87,.76),.13);
+	vec3 pastel = mix(max(COLOR.rgb,vec3(.18,.28,.29)),vec3(1.,.87,.76),.18);
 	float band = (1.-smoothstep(.12,.77,height_fraction))*(.12+.27*sunward);
 	vec3 sky = mix(pastel, vec3(.99,.62,.45), band);
 	vec3 pane_color = sky * (.77 + .13*room + .08*blinds);

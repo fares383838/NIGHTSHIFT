@@ -2,10 +2,9 @@ extends "res://road_segment_manager.gd"
 ## Shared, immutable coastal blocks. Slots retain their nodes as the car advances.
 const FINISH := 4680.0
 const SEA_LAYER := 1 << 9
-const STUCCO := [Color("#88e2d1"), Color("#ffae99"), Color("#fffdf5"), Color("#ffe79e"), Color("#d7bff1")]
 const SKYLINE := [Color("#80e1e8"), Color("#fff1d9"), Color("#fac2d7"), Color("#ffac99"), Color("#e8d7b8")]
-const LOTS := 5
-const HOTEL_COUNT := 8
+const HOTEL_NAMES := ["ocean_drive_palms", "surfside_resort", "south_beach_hotel", "the_tropics", "marina_bay", "flamingo_suites"]
+const HOTEL_COUNT := 6
 var hotel_meshes: Array[Mesh] = []
 var hotel_slots: Array = []
 var street_seed := 0
@@ -72,20 +71,12 @@ func prepare(world) -> void:
 	var modules := (load(DETAIL_PACK) as PackedScene).instantiate()
 	var shop := ShaderMaterial.new()
 	shop.shader = preload("res://miami_storefront.gdshader")
-	var stucco := ShaderMaterial.new()
-	stucco.shader = preload("res://miami_stucco.gdshader")
-	var names := STREETS.duplicate()
-	for i in HOTEL_COUNT:
-		names.append("Hotel%d" % i)
-	for model_name: String in names:
+	for model_name: String in STREETS:
 		var model := modules.find_child(model_name,true,false) as MeshInstance3D
 		var mesh := model.mesh
-		var hotel := model_name.begins_with("Hotel")
 		for surface in mesh.get_surface_count():
 			var material := mesh.surface_get_material(surface)
-			if hotel and material.resource_name == "plaster":
-				mesh.surface_set_material(surface,stucco)
-			elif material.resource_name == "tube":
+			if material.resource_name == "tube":
 				mesh.surface_set_material(surface,lit)
 			elif material.resource_name == "storefront":
 				mesh.surface_set_material(surface,shop)
@@ -93,11 +84,13 @@ func prepare(world) -> void:
 				material.roughness = maxf(material.roughness, 0.36)
 				material.metallic_specular = 0.28
 				material.metallic = minf(material.metallic, 0.28)
-		if hotel:
-			hotel_meshes.append(mesh)
-		else:
-			shapes.append(mesh)
+		shapes.append(mesh)
 	modules.free()
+	for model_name: String in HOTEL_NAMES:
+		var scene := load("res://scenes/environment/miami_buildings/%s.tscn" % model_name) as PackedScene
+		var model := scene.instantiate() as MeshInstance3D
+		hotel_meshes.append(model.mesh)
+		model.free()
 	shapes.append(_plant_clump(true))
 	_prepare_palms()
 	var ocean := MeshInstance3D.new()
@@ -123,8 +116,10 @@ func prepare(world) -> void:
 			batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			tile.add_child(batch)
 		var frontage: Array[MeshInstance3D] = []
-		for lot in LOTS:
+		for mesh in hotel_meshes:
 			var hotel := MeshInstance3D.new()
+			hotel.mesh = mesh
+			hotel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			tile.add_child(hotel)
 			frontage.append(hotel)
 		hotel_slots.append(frontage)
@@ -326,7 +321,7 @@ func _block(k:int,section:int,style:int) -> Array:
 			for x:float in [-16.,20.8]:
 				for stripe in 6:
 					_item(0,f,Vector3(x,-1.535 if x<0 else -.925,stripe*.67-1.62),Vector3(2.12,.018,.33),trim)
-	for j in LOTS:
+	for j in 5:
 		var f := Route.local_frame(k,section,24.+j*51.)
 		_item(Detail.PROMENADE,f,Vector3(25.,-.84,-13),Vector3.ONE,Color.WHITE)
 		_item(Detail.BEACH,f,Vector3(-23.,-1.6,-13.),Vector3.ONE,Color.WHITE,.21*j)
@@ -372,27 +367,31 @@ func _raw_deck(index: int) -> PackedInt32Array:
 		deck[other] = saved
 	return deck
 
+func _previous_coast_index(index: int) -> int:
+	return index - 1
+
+func _street_order(index: int) -> PackedInt32Array:
+	var deck := _raw_deck(index)
+	# Only swap the first two. The last entry remains independently reproducible
+	# even when streamed backwards or on a late-joining peer.
+	if deck[0] == _raw_deck(_previous_coast_index(index))[-1]:
+		var first := deck[0]
+		deck[0] = deck[1]
+		deck[1] = first
+	return deck
+
 func _dress_street(slot: int, index: int, kind: int, section: int) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector3i(street_seed, index, 0x4c54))
-	var deck := PackedInt32Array()
-	for lot in LOTS:
-		var serial := index * LOTS + lot
-		var within := posmod(serial, HOTEL_COUNT)
-		if lot == 0 or within == 0:
-			var deck_index := floori(float(serial) / HOTEL_COUNT)
-			deck = _raw_deck(deck_index)
-			if deck[0] == _raw_deck(deck_index - 1)[HOTEL_COUNT - 1]:
-				var first := deck[0]
-				deck[0] = deck[1]
-				deck[1] = first
-		var hotel: MeshInstance3D = hotel_slots[slot][lot]
-		hotel.mesh = hotel_meshes[deck[within]]
-		var at := (lot + 0.5) * Route.LENGTH / LOTS + rng.randf_range(-5.0, 5.0)
+	var deck := _street_order(index)
+	for lot in HOTEL_COUNT:
+		var hotel: MeshInstance3D = hotel_slots[slot][deck[lot]]
+		var at := (lot + 0.5) * Route.LENGTH / HOTEL_COUNT + rng.randf_range(-8.0, 8.0)
 		var frame := Route.local_frame(kind, section, at)
-		var scale_xyz := Vector3(rng.randf_range(.90,1.12), rng.randf_range(.80,1.23), rng.randf_range(.78,1.12))
-		hotel.transform = frame * Transform3D(Basis.from_scale(scale_xyz),Vector3(rng.randf_range(32,35),-.84,0))
-		hotel.set_instance_shader_parameter("stucco_tint", STUCCO[rng.randi_range(0, STUCCO.size()-1)])
+		var size := Vector3(rng.randf_range(1.12,1.28), rng.randf_range(.96,1.06), rng.randf_range(.94,1.08))
+		# Authored facades face +Z. This is the east sidewalk, facing the road.
+		var facing := Basis(Vector3.UP, -PI * .5).scaled_local(size)
+		hotel.transform = frame * Transform3D(facing, Vector3(rng.randf_range(31.3,34.4),-.84,0))
 
 func begin(seed_value:int,director:Callable=Callable(),budget:PerformanceManager=null) -> void:
 	street_seed = seed_value

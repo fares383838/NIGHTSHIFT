@@ -39,6 +39,8 @@ func run() -> void:
 			assert(game.world._night_key.light_specular < 0.25)
 			if index == 0:
 				verify_streetscape(pool)
+			elif index == 1:
+				verify_coastal_returns(pool)
 			assert(game.world.route_length == 4680.0)
 			game.held["go"] = true
 			for tick in 45:
@@ -96,46 +98,54 @@ func run() -> void:
 	quit()
 
 func verify_streetscape(pool: Node3D) -> void:
-	for i in pool.HOTEL_COUNT:
-		var tubes := false
-		var shop := false
-		var mesh: Mesh = pool.hotel_meshes[i]
-		for surface in mesh.get_surface_count():
-			var material := mesh.surface_get_material(surface) as ShaderMaterial
-			if material:
-				shop = shop or material.shader == preload("res://miami_storefront.gdshader")
-				tubes = tubes or "EMISSION=COLOR.rgb" in material.shader.code
-		assert(shop and tubes)
-	var variants := {}
-	var colours := {}
 	var sequences := {}
-	var last_mesh: Mesh
-	var first_layout := []
-	for index in 16:
-		var section: int = pool.Route.section_at(index + pool.CoastRoute.OFFSET)
-		pool._dress_street(0, index, pool.route.kind(index), section)
-		var sequence := PackedStringArray()
-		for hotel: MeshInstance3D in pool.hotel_slots[0]:
-			assert(hotel.mesh != last_mesh)
-			last_mesh = hotel.mesh
-			var variant: int = pool.hotel_meshes.find(hotel.mesh)
-			sequence.append(str(variant))
-			variants[variant] = true
-			var tint: Color = hotel.get_instance_shader_parameter("stucco_tint")
-			colours[tint] = true
+	var last := -1
+	var initial := []
+	for index in 32:
+		var order: PackedInt32Array = pool._street_order(index)
+		assert(order.size() == 6 and order[0] != last)
+		last = order[-1]
+		sequences[str(order)] = true
+		pool._dress_street(0, index, 0, 0)
+		var rear_edge := -INF
+		for model in order:
+			var hotel: MeshInstance3D = pool.hotel_slots[0][model]
+			assert(hotel.mesh.resource_path.ends_with(pool.HOTEL_NAMES[model] + ".res"))
+			var footprint := hotel.transform * hotel.mesh.get_aabb()
+			assert(footprint.position.x > 24.0 and absf(footprint.position.y + .84) < .02)
+			assert(hotel.basis.z.normalized().dot(Vector3.LEFT) > .999)
+			var near_edge := -footprint.end.z
+			assert(near_edge > rear_edge and near_edge > 0 and -footprint.position.z < 260)
+			rear_edge = -footprint.position.z
 			if index == 0:
-				first_layout.append([variant,hotel.transform,tint])
-		sequences[",".join(sequence)] = true
-	assert(variants.size() == 8 and colours.size() == pool.STUCCO.size() and sequences.size() >= 15)
-	pool._dress_street(0,0,pool.route.kind(0),pool.Route.section_at(pool.CoastRoute.OFFSET))
-	for i in pool.LOTS:
-		var hotel: MeshInstance3D = pool.hotel_slots[0][i]
-		assert(first_layout[i] == [pool.hotel_meshes.find(hotel.mesh),hotel.transform,hotel.get_instance_shader_parameter("stucco_tint")])
+				initial.append(hotel.transform)
+	assert(sequences.size() >= 26)
+	pool._dress_street(0,0,0,0)
+	var first: PackedInt32Array = pool._street_order(0)
+	for i in first.size():
+		assert(pool.hotel_slots[0][first[i]].transform == initial[i])
 	# Restore the slot's actual streamed segment, including its placement on curves.
 	var original: int = pool.tiles[0].get_meta("street_index")
 	pool._dress_street(0, original, pool.route.kind(original), pool.Route.section_at(original + pool.CoastRoute.OFFSET))
 	for layer in [pool.Detail.PLANTS,pool.Detail.DUNE,pool.Detail.LIFEGUARD]:
 		assert(pool.tiles[0].get_child(layer+1).multimesh.instance_count > 0)
+
+func verify_coastal_returns(pool: Node3D) -> void:
+	var previous := -1
+	var boundary_count := 0
+	var last_id := -1
+	for index in range(-80, 161):
+		if pool.itinerary.chapter(index).x != pool.B.COAST:
+			continue
+		var order: PackedInt32Array = pool._street_order(index)
+		assert(last_id != order[0])
+		if last_id >= 0:
+			assert(pool._previous_coast_index(index) == previous)
+			if index > previous + 1:
+				boundary_count += 1
+		previous = index
+		last_id = order[-1]
+	assert(boundary_count >= 5)
 
 func verify_palms(pool: Node3D) -> void:
 	assert(pool.palm_groups.size() == 3)

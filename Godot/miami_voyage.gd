@@ -26,7 +26,7 @@ var signs := ["DOWNTOWN", "SOUTH BEACH", "I-95 NORTH", "AIRPORT"]
 func prepare(world) -> void:
 	super.prepare(world)
 	route = itinerary
-	# The parent prepares the original hotel's shared meshes and palm pool.
+	# The parent prepares the shared hotel meshes and palm pool.
 	var boat := _yacht()
 	var float_mat := ShaderMaterial.new()
 	float_mat.shader = preload("res://miami_marina.gdshader")
@@ -349,10 +349,18 @@ func _fill_group(slot: int,mode: int,kit: Array,g: int,start: int,stop: int) -> 
 	if stop==entries.size():
 		group.visible_instance_count=entries.size()
 
+func _previous_coast_index(index: int) -> int:
+	var previous := index - 1
+	var sector := itinerary.chapter(previous)
+	while sector.x != B.COAST:
+		previous = sector.y - 1
+		sector = itinerary.chapter(previous)
+	return previous
+
 func _finish_slot(slot: int,index: int) -> void:
 	var chapter := itinerary.chapter(index)
 	var mode := chapter.x
-	var variant := itinerary.variant(index)
+	var layout_seed := hash(Vector3i(street_seed, index, 0x5041))
 	var tile := tiles[slot]
 	tile.set_meta("index",index)
 	for hotel: MeshInstance3D in hotel_slots[slot]:
@@ -363,7 +371,10 @@ func _finish_slot(slot: int,index: int) -> void:
 			hotel.transform = _warp(hotel.transform)
 		for v in 3:
 			for n in PALM_ROWS:
-				palm_slots[slot][v][n] = tile.transform*_warp(palm_kits[variant][v][n])
+				var placement: Transform3D = palm_kits[posmod(layout_seed, palm_kits.size())][v][n]
+				if placement.origin.x > 20.0:
+					placement.origin.z += float(posmod(hash(Vector3i(layout_seed,v,n)),701)-350)*.01
+				palm_slots[slot][v][n] = tile.transform*_warp(placement)
 	var next := itinerary.chapter(chapter.y+chapter.z)
 	var remaining := chapter.y+chapter.z-index
 	var board: Label3D = boards[slot]

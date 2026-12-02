@@ -43,6 +43,11 @@ func _run() -> void:
 			var journey=game.world.segment_pool.itinerary
 			fingerprint.append(journey.chapter(i).x*8+journey.variant(i))
 			fingerprint.append(roundi(journey.frame(i*260.).origin.x*100.))
+			if journey.chapter(i).x == journey.Biome.COAST:
+				fingerprint.append_array(game.world.segment_pool._street_order(i))
+		for model: MeshInstance3D in game.world.segment_pool.hotel_slots[0]:
+			fingerprint.append(roundi(model.position.x * 1000))
+			fingerprint.append(roundi(model.position.z * 1000))
 		print("MIAMI_LAN seed=",game.lan.route_seed," route=",hash(fingerprint))
 	var initial: Vector3 = game._remote_car.global_position
 	_key(KEY_Z, true)

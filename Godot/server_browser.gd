@@ -216,22 +216,25 @@ func _parse_room(data: Dictionary, address: String, local: bool) -> Dictionary:
 	if typeof(data.get("id")) != TYPE_STRING or data.id.length() != 32 or typeof(data.get("name")) != TYPE_STRING:
 		return {}
 	var population = data.get("players")
-	if data.name.is_empty() or data.name.length() > 32 or (population != 1 and population != Session.CAPACITY):
+	var port = data.get("port", 0)
+	if typeof(port) not in [TYPE_INT, TYPE_FLOAT] or port != int(port) or port < 1 or port > 65535:
+		return {}
+	if data.name.is_empty() or data.name.length() > 32 or typeof(population) not in [TYPE_INT,TYPE_FLOAT] or int(population) != population or population < 1 or population > Session.CAPACITY:
 		return {}
 	if typeof(data.get("endless")) != TYPE_BOOL or typeof(data.get("private")) != TYPE_BOOL or typeof(data.get("driving")) != TYPE_BOOL:
 		return {}
-	return {"id": data.id, "name": data.name, "address": address, "local": local,
+	return {"id": data.id, "name": data.name, "address": address, "local": local, "port": int(port),
 		"players": int(data.players), "miami": data.get("miami",false) == true, "endless": data.endless, "private": data.private, "driving": data.driving,
 		"ping": 0, "expires": Time.get_ticks_msec() + _LOCAL_TTL_MS}
 
 
 func _population() -> int:
-	return Session.CAPACITY if _session.is_ready() else 1
+	return _session.population()
 
 
 func _metadata() -> Dictionary:
 	return {"id": _session.room_id, "name": _name, "protocol": Session.PROTOCOL,
-		"players": _population(), "miami": _session.miami, "endless": _session.endless, "private": not _session.room_code.is_empty(),
+		"port": _session.listen_port, "players": _population(), "miami": _session.miami, "endless": _session.endless, "private": not _session.room_code.is_empty(),
 		"driving": _session.is_driving()}
 
 

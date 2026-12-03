@@ -19,6 +19,18 @@ var private_room: CheckButton
 var online: CheckButton
 var create_form: Control
 var online_form: Control
+var direct_form: Control
+var direct_button: Button
+var direct_ip: LineEdit
+var direct_code: LineEdit
+var host_port: SpinBox
+var join_port: SpinBox
+var address_row: Control
+var address_label: Label
+var copy_local: Button
+var copy_public: Button
+var lookup: Button
+var hide_ip: CheckButton
 var join_form: Control
 var refresh_button: Button
 var create_button: Button
@@ -74,8 +86,10 @@ func build_dialog(ui) -> void:
 	header.add_child(ui._button("FERMER", close, 18, 42))
 	var actions: HBoxContainer = ui._row(8)
 	stack.add_child(actions)
-	create_button = ui._button("CRÉER UN SALON", func() -> void: _toggle_form(create_form), 20, 43, true)
+	create_button = ui._button("HÉBERGER", func() -> void: _toggle_form(create_form), 20, 43, true)
 	actions.add_child(create_button)
+	direct_button = ui._button("REJOINDRE PAR IP", func() -> void: _toggle_form(direct_form), 18, 43)
+	actions.add_child(direct_button)
 	actions.add_child(ui._button("ANNUAIRE EN LIGNE", func() -> void: _toggle_form(online_form), 18, 43))
 	actions.add_child(ui._stretch())
 	_network_status = ui._label("", 17, ui.MUTE)
@@ -83,6 +97,7 @@ func build_dialog(ui) -> void:
 	_network_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(_network_status)
 	_build_forms(stack)
+	_build_addresses(stack)
 	var columns: HBoxContainer = ui._row(10)
 	stack.add_child(columns)
 	var name_heading: Label = ui._label("SALON", 17, ui.MUTE)
@@ -145,6 +160,9 @@ func _build_forms(stack: VBoxContainer) -> void:
 	form.add_child(publish)
 	online = _check("Publier sur Internet")
 	publish.add_child(online)
+	publish.add_child(_ui._label("Port UDP", 18, _ui.MUTE))
+	host_port = _port_field()
+	publish.add_child(host_port)
 	publish.add_child(_ui._stretch())
 	host_button = _ui._button("OUVRIR LE SALON", _host, 18, 44, true)
 	publish.add_child(host_button)
@@ -167,6 +185,83 @@ func _build_forms(stack: VBoxContainer) -> void:
 	code_row.add_child(_ui._button("REJOINDRE", _join_private, 18, 44, true))
 	join_form.hide()
 
+
+func _port_field() -> SpinBox:
+	var field := SpinBox.new()
+	field.min_value = 1
+	field.max_value = 65535
+	field.value = Session.PORT
+	field.custom_minimum_size = Vector2(108,44)
+	return field
+
+func _build_addresses(stack: VBoxContainer) -> void:
+	direct_form = _ui._row(8)
+	stack.add_child(direct_form)
+	direct_ip = _input("Adresse IP de l’hôte", 80)
+	direct_form.add_child(direct_ip)
+	join_port = _port_field()
+	direct_form.add_child(join_port)
+	direct_code = _input("Code si privé", 4)
+	direct_code.secret = true
+	direct_form.add_child(direct_code)
+	direct_form.add_child(_ui._button("REJOINDRE", _join_direct, 18, 44, true))
+	direct_ip.text_submitted.connect(func(_value: String) -> void: _join_direct())
+	direct_form.hide()
+	address_row = _ui._column(3)
+	stack.add_child(address_row)
+	address_label = _ui._label("", 18, _ui.WHITE)
+	address_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	address_row.add_child(address_label)
+	var buttons: HBoxContainer = _ui._row(6)
+	address_row.add_child(buttons)
+	hide_ip = _check("Masquer les IP")
+	hide_ip.button_pressed = true
+	buttons.add_child(hide_ip)
+	hide_ip.toggled.connect(func(_on: bool) -> void: update_addresses())
+	copy_local = _ui._button("COPIER IP LOCALE", func() -> void: _copy_address(false), 16, 40)
+	buttons.add_child(copy_local)
+	copy_public = _ui._button("COPIER IP PUBLIQUE", func() -> void: _copy_address(true), 16, 40)
+	buttons.add_child(copy_public)
+	lookup = _ui._button("CHERCHER IP PUBLIQUE", func() -> void: _ui.game.router.lookup_public(), 16, 40)
+	buttons.add_child(lookup)
+
+func _join_direct() -> void:
+	var address := direct_ip.text.strip_edges()
+	var port := int(join_port.value)
+	if address.count(":") == 1:
+		var parts := address.split(":")
+		if not parts[1].is_valid_int() or (int(parts[1]) < 1 or int(parts[1]) > 65535):
+			status.text = "Port invalide."
+			return
+		port = int(parts[1])
+		address = parts[0]
+	if not address.is_valid_ip_address() or (not direct_code.text.is_empty() and not _valid_code(direct_code.text)):
+		status.text = "Vérifie l’adresse IP et le code du salon."
+		return
+	_ui.lan_join_requested.emit(address, direct_code.text, "", port)
+
+func _copy_address(public: bool) -> void:
+	var game = _ui.game
+	var ip: String = game.router.public_ip if public else game.router.local_ip
+	if not ip.is_empty():
+		DisplayServer.clipboard_set("%s:%d" % [ip, game.lan.listen_port])
+
+func update_addresses() -> void:
+	if not address_row:
+		return
+	var game = _ui.game
+	address_row.visible = _state in ["hosting","host_ready"] and game.lan != null and game.lan.is_host()
+	if not address_row.visible:
+		return
+	var router = game.router
+	copy_local.disabled = router.local_ip.is_empty()
+	copy_public.disabled = router.public_ip.is_empty()
+	lookup.visible = copy_public.disabled and router.status == "LAN uniquement"
+	lookup.disabled = router.looking_up
+	lookup.text = "RECHERCHE…" if router.looking_up else ("RÉESSAYER" if router.lookup_failed else "CHERCHER IP PUBLIQUE")
+	var local: String = "Indisponible" if copy_local.disabled else ("••••" if hide_ip.button_pressed else router.local_ip)
+	var public: String = "Indisponible" if copy_public.disabled else ("••••" if hide_ip.button_pressed else router.public_ip)
+	address_label.text = "%s · UDP %d  |  IP locale %s  |  IP publique %s" % [router.status,game.lan.listen_port,local,public]
 
 func _input(hint: String, limit: int) -> LineEdit:
 	var entry := LineEdit.new()
@@ -200,7 +295,7 @@ func open() -> void:
 
 
 func close() -> void:
-	for entry: LineEdit in [room_name, host_code, join_code, directory]:
+	for entry: LineEdit in [room_name, host_code, join_code, directory, direct_ip, direct_code]:
 		entry.release_focus()
 	dialog.hide()
 	_toggle_form(null)
@@ -217,6 +312,8 @@ func set_state(state: String, detail: String = "") -> void:
 	var idle := state in ["idle", "error"]
 	for choice: Button in _ui.game.car_choices:
 		choice.disabled = not idle
+	update_addresses()
+	direct_button.disabled = not idle
 	create_button.disabled = not idle
 	host_button.disabled = not idle
 	start_button.visible = state in ["hosting", "host_ready"]
@@ -307,7 +404,7 @@ func _add_row(id: String) -> void:
 
 func _toggle_form(form: Control) -> void:
 	var show_form := form != null and not form.visible
-	for candidate: Control in [create_form, online_form, join_form]:
+	for candidate: Control in [create_form, online_form, join_form, direct_form]:
 		candidate.visible = candidate == form and show_form
 
 
@@ -330,7 +427,7 @@ func _host() -> void:
 	if name.is_empty():
 		status.text = "Saisis le nom du salon."
 		return
-	_ui.lan_host_requested.emit(name, code, mode.selected == 1, online.button_pressed)
+	_ui.lan_host_requested.emit(name, code, mode.selected == 1, online.button_pressed, int(host_port.value))
 
 
 func _pick_room(id: String) -> void:
@@ -338,7 +435,7 @@ func _pick_room(id: String) -> void:
 		return
 	_pending = _rows[id].room
 	if not _pending.private:
-		_ui.lan_join_requested.emit(_pending.address, "", _pending.id)
+		_ui.lan_join_requested.emit(_pending.address, "", _pending.id, _pending.port)
 		return
 	join_code.clear()
 	_toggle_form(null)
@@ -351,7 +448,7 @@ func _join_private() -> void:
 		status.text = "Saisis un code de quatre chiffres."
 		return
 	if _rows.has(_pending.id):
-		_ui.lan_join_requested.emit(_pending.address, join_code.text, _pending.id)
+		_ui.lan_join_requested.emit(_pending.address, join_code.text, _pending.id, _pending.port)
 		join_code.clear()
 	else:
 		status.text = "Ce salon n’est plus disponible."

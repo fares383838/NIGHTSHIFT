@@ -1,7 +1,7 @@
 extends CanvasLayer
 
-signal lan_host_requested(room_name: String, code: String, infinite: bool, online: bool)
-signal lan_join_requested(address: String, code: String, room_id: String)
+signal lan_host_requested(room_name: String, code: String, infinite: bool, online: bool, port: int)
+signal lan_join_requested(address: String, code: String, room_id: String, port: int)
 signal lan_leave_requested
 signal lan_start_requested
 

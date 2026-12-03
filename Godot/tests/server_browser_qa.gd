@@ -22,6 +22,7 @@ func _run() -> void:
 	if "--miami" in OS.get_cmdline_user_args():
 		game.miami_selected = true
 	game._select_car(9 if fleet else 0)
+	game.traffic_option.button_pressed = false
 	var panel = game.ui.lan_panel
 	panel.open()
 	panel.room_name.text = "Baie QA"
@@ -31,7 +32,8 @@ func _run() -> void:
 	panel.host_button.pressed.emit()
 	assert(game.lan.is_host() and not game.lan.is_driving())
 	panel.start_button.pressed.emit()
-	assert(game.state == "running" and game.world.endless == infinite and not game.traffic_enabled)
+	assert(await _until(func() -> bool: return game.state == "running"))
+	assert(game.world.endless == infinite and game.traffic_enabled == game.lan.shared_traffic)
 	assert(not panel.dialog.visible)
 	game.station = 3780.0
 	game.world.stream_at(game.station)

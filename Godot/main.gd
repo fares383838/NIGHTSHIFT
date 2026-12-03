@@ -126,7 +126,11 @@ var performance_manager := PerformanceManager.new()
 var _lan_driving := false
 var server_browser: ServerBrowser
 var _closing_game := false
-var _remote_car: RemoteLanCar
+var remote_cars: Dictionary[int, RemoteLanCar] = {}
+var _remote_car: RemoteLanCar:
+	get:
+		return remote_cars.values()[0] if not remote_cars.is_empty() else null
+var router := preload("res://router_mapping.gd").new()
 var _weave_lane := -1
 var _weave_direction := 0
 var _weave_time := -INF
@@ -1228,7 +1232,9 @@ func _start(with_intro: bool = false) -> void:
 		world.stream_at(station)
 	elif _lan_driving:
 		station = minf(station, world.route_length - 1.0)
-	lateral = 0.0 if _lan_driving and not multiplayer.is_server() else -LANE
+	lateral = 0.0 if _lan_driving and lan.grid_slot % 2 == 1 else -LANE
+	if _lan_driving and lan.grid_slot >= 2:
+		station -= 7.0
 	_weave_lane = roundi(lateral / LANE)
 	_weave_direction = 0
 	_weave_time = -INF
@@ -2353,7 +2359,11 @@ func _build_lan() -> void:
 	lan.remote_left.connect(_remove_lan_car)
 	lan.drive_started.connect(_start_lan_drive)
 	lan.race_decided.connect(_on_lan_result)
-	lan.remote_left.connect(_cancel_unfinished_lan)
+	lan.contest_cancelled.connect(_cancel_unfinished_lan)
+	lan.remote_snapshot.connect(_receive_driver_pose)
+	lan.remote_lights_changed.connect(_receive_driver_lights)
+	add_child(router)
+	router.changed.connect(ui.lan_panel.update_addresses)
 	server_browser = ServerBrowser.new()
 	server_browser.name = "ServerDirectory"
 	add_child(server_browser)
@@ -2364,25 +2374,26 @@ func _build_lan() -> void:
 	ui.lan_leave_requested.connect(_leave_lan)
 
 
-func _host_lan(room_name := "Salon NIGHTSHIFT", code := "", infinite := false, online := false) -> void:
+func _host_lan(room_name := "Salon NIGHTSHIFT", code := "", infinite := false, online := false, port := LanSession.PORT) -> void:
 	var saved := _settle_progression()
 	if saved != OK:
 		ui.set_lan_state("error", "Règle la sauvegarde en attente avant d’ouvrir un salon.")
 		return
 	var id := Crypto.new().generate_random_bytes(16).hex_encode()
-	var result := lan.host(LanSession.PORT, selected, id, code, infinite, _route_rng.randi(),miami_selected,traffic_option.button_pressed)
+	var result := lan.host(port, selected, id, code, infinite, _route_rng.randi(),miami_selected,traffic_option.button_pressed)
 	if result == OK:
+		router.open(port)
 		server_browser.advertise(lan, room_name, online)
 	else:
 		ui.set_lan_state("error", "Hébergement impossible · " + error_string(result))
 
 
-func _join_lan(address: String, code := "", room_id := "") -> void:
+func _join_lan(address: String, code := "", room_id := "", port := LanSession.PORT) -> void:
 	var saved := _settle_progression()
 	if saved != OK:
 		ui.set_lan_state("error", "Règle la sauvegarde en attente avant de rejoindre un salon.")
 		return
-	var result := lan.join(address, LanSession.PORT, selected, code, room_id)
+	var result := lan.join(address, port, selected, code, room_id)
 	if result != OK:
 		ui.set_lan_state("error", "Connexion impossible · " + error_string(result))
 
@@ -2402,7 +2413,7 @@ func _on_lan_status(detail: String) -> void:
 func _on_lan_ready(hosting: bool) -> void:
 	if not _lan_driving:
 		ui.set_lan_state("host_ready" if hosting else "client_ready",
-			"Deux pilotes connectés." if hosting else "Le salon est prêt. L’hôte lance la course.")
+			"%d/%d pilotes connectés." % [lan.population(), lan.CAPACITY] if hosting else "Le salon est prêt. L’hôte lance la course.")
 
 
 func _on_lan_ended(reason: String) -> void:
@@ -2432,6 +2443,7 @@ func _leave_lan() -> void:
 		return
 	var was_driving := _lan_driving
 	_lan_driving = false
+	router.close()
 	server_browser.stop_advertising()
 	lan.close()
 	_remove_lan_car()
@@ -2457,27 +2469,36 @@ func _start_lan_drive() -> void:
 	_start(state != "finished" and lan.spawn_station <= 8.0)
 
 
-func _add_lan_car(car_index: int) -> void:
-	_remove_lan_car()
+func _add_lan_car(car_index: int, id := 1) -> void:
+	if remote_cars.has(id):
+		_remove_lan_car(id)
 	var info: Dictionary = CAR_DATA[car_index]
-	_remote_car = RemoteLanCar.new()
-	world.add_child(_remote_car)
-	_remote_car.build(_driver_scene(car_index), info, PackedStringArray(SIGNAL_LENSES.get(info.code, [])))
-	lan.remote_snapshot.connect(_remote_car.receive_snapshot)
-	lan.remote_lights_changed.connect(_remote_car.set_lights)
+	var car := RemoteLanCar.new()
+	remote_cars[id] = car
+	world.add_child(car)
+	car.build(_driver_scene(car_index), info, PackedStringArray(SIGNAL_LENSES.get(info.code, [])))
 
+func _receive_driver_pose(pose: Transform3D, velocity: float, steering: float, id: int) -> void:
+	if remote_cars.has(id):
+		remote_cars[id].receive_snapshot(pose, velocity, steering)
 
-func _remove_lan_car() -> void:
-	if not is_instance_valid(_remote_car):
-		return
-	lan.remote_snapshot.disconnect(_remote_car.receive_snapshot)
-	lan.remote_lights_changed.disconnect(_remote_car.set_lights)
-	_remote_car.queue_free()
-	_remote_car = null
+func _receive_driver_lights(bits: int, indicator: int, id: int) -> void:
+	if remote_cars.has(id):
+		remote_cars[id].set_lights(bits, indicator)
+
+func _remove_lan_car(id := 0) -> void:
+	if id == 0:
+		for member: int in remote_cars.keys():
+			_remove_lan_car(member)
+	elif remote_cars.has(id):
+		remote_cars[id].queue_free()
+		remote_cars.erase(id)
 
 
 func _lan_light_bits() -> int:
 	var bits := LanSession.BRAKE if brake_input else 0
+	if arcade_feel and arcade_feel.flame_time > 0.0:
+		bits |= LanSession.FLAME
 	if high_beams.enabled:
 		bits |= LanSession.HIGH_BEAMS
 	if dynamics.reverse_engaged:
@@ -2577,8 +2598,9 @@ func _section_name() -> String:
 func _update_hud() -> void:
 	time_label.text = _time(elapsed + penalty)
 	section_label.text = _section_name()
-	var mode_label := ("MULTI · %d/%d" % [2 if lan.is_ready() else 1, LanSession.CAPACITY]) if _lan_driving else ("%d DÉPASSEMENTS" % passed if traffic_enabled else "PISTE LIBRE")
-	overtakes_label.text = "%s   ·   %s" % [mode_label, distance_caption()]
+	overtakes_label.visible = _lan_driving
+	if _lan_driving:
+		overtakes_label.text = "JOUEURS %d/%d  ·  %d ms" % [lan.population(), LanSession.CAPACITY, lan.ping_ms()]
 	message.visible = damage_delay > 0
 	if ui.has_method("refresh_gauges"):
 		ui.refresh_gauges()

@@ -17,7 +17,7 @@ const service = new ServerDirectory({ storage: { sql } });
 const id = "a".repeat(32);
 const token = "b".repeat(64);
 const impostor = "c".repeat(64);
-const room = { id, name: "Baie de Yokohama", protocol: 3, miami: true, endless: true,
+const room = { id, name: "Baie de Yokohama", protocol: 8, port: 34000, miami: true, endless: true,
   players: 1, private: true, driving: false };
 const url = "https://test.example/rooms";
 const request = (method, token = "", metadata = undefined, address = "8.8.8.8") => service.fetch(
@@ -39,6 +39,10 @@ assert.equal((await list()).length, 1);
 assert.equal((await request("PUT", token, { ...room, players: 2, driving: true })).status, 204);
 assert.equal((await list())[0].players, 2);
 assert.equal((await list())[0].driving, true);
+assert.equal((await request("PUT", token, { ...room, players: 4 })).status, 204);
+assert.equal((await list())[0].port, 34000);
+assert.equal((await request("PUT", token, { ...room, players: 5 })).status, 400);
+assert.equal((await request("PUT", token, { ...room, port: 0 })).status, 400);
 db.exec("UPDATE rooms SET expires = 0");
 assert.deepEqual(await list(), []);
 assert.equal((await request("PUT", token, room)).status, 204);

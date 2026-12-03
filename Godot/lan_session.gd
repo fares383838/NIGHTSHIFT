@@ -1,27 +1,29 @@
 extends Node
-## One host and one guest. Reliable session and lighting events use channel zero.
+## One playing host and up to three guests. Reliable session and lighting events use channel zero.
 ## Vehicle snapshots use the separate unreliable ordered stream on that channel.
 
 signal status_changed(text: String)
 signal session_ready(is_host: bool)
 signal session_ended(reason: String)
 signal drive_started()
-signal remote_joined(car_index: int)
+signal remote_joined(car_index: int, id: int)
 signal race_decided(won: bool)
-signal remote_left
-signal remote_snapshot(pose: Transform3D, speed: float, steering: float)
-signal remote_lights_changed(light_bits: int, indicator: int)
+signal remote_left(id: int)
+signal contest_cancelled
+signal remote_snapshot(pose: Transform3D, speed: float, steering: float, id: int)
+signal remote_lights_changed(light_bits: int, indicator: int, id: int)
 
-const PORT := 27888
+const PORT := 7777
 const BRAKE := 1 << 0
 const HIGH_BEAMS := 1 << 1
 const REVERSE := 1 << 2
 const FOG := 1 << 3
 const PARKING := 1 << 4
 
-const _LIGHT_MASK := BRAKE | HIGH_BEAMS | REVERSE | FOG | PARKING
-const PROTOCOL := 7
-const CAPACITY := 2
+const FLAME := 1 << 5
+const _LIGHT_MASK := FLAME | BRAKE | HIGH_BEAMS | REVERSE | FOG | PARKING
+const PROTOCOL := 8
+const CAPACITY := 4
 const _SERVER_ID := 1
 const _SEND_INTERVAL := 0.05
 const _TIMEOUT_MS := 15000
@@ -41,7 +43,18 @@ var course_length := 0.0
 var _at_finish := false
 var _last_claim_ms := -1000
 var _round_started_ms := 0
-var _guest_position := Vector3.INF
+var remote_models := {}
+var positions := {}
+var _light_states := {}
+var _pending := {}
+var _slots := {}
+var grid_slot := 0
+var listen_port := PORT
+var _opponent := 0
+var _guest_position: Vector3:
+	get:
+		return positions.get(multiplayer.get_remote_sender_id(), Vector3.INF)
+
 var ranked := false
 var result_sent := false
 var _rematch_local := false
@@ -50,7 +63,23 @@ var _accepted := false
 var _retry_after := {}
 var _peer: ENetMultiplayerPeer
 var _hosting := false
-var _other_id := 0
+func population() -> int:
+	return remote_models.size() + 1 if is_active() else 0
+
+func ping_ms() -> int:
+	if not is_ready():
+		return 0
+	var total := 0
+	var links := 0
+	for id: int in remote_models:
+		if not _hosting and id != _SERVER_ID:
+			continue
+		var link := _peer.get_peer(id)
+		if link:
+			total += roundi(link.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
+			links += 1
+	return roundi(float(total) / maxi(links, 1))
+
 var _car_index := -1
 var _ready_to_drive := false
 var _driving := false
@@ -77,6 +106,8 @@ func host(port: int, car_index: int, id := "", code := "", infinite := false, se
 	var result := peer.create_server(port, CAPACITY - 1)
 	if result != OK:
 		return result
+	listen_port = port
+	(multiplayer as SceneMultiplayer).server_relay = false
 	_hosting = true
 	room_id = id
 	room_code = code
@@ -102,21 +133,25 @@ func join(address: String, port: int, car_index: int, code := "", expected := ""
 	if result != OK:
 		return result
 	_car_index = car_index
-	_other_id = _SERVER_ID
+	listen_port = port
 	room_code = code
 	_expected_room = expected
 	_peer = peer
 	_handshake_deadline = Time.get_ticks_msec() + _TIMEOUT_MS
 	multiplayer.multiplayer_peer = _peer
-	status_changed.emit("Connexion à %s sur le port %d…" % [server, port])
+	status_changed.emit("Connexion au salon…")
 	return OK
 
 
 func close() -> void:
 	if not is_active():
 		return
-	if _other_id != 0 and _peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-		_lobby_closed.rpc_id(_other_id)
+	if _peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+		if _hosting:
+			for id: int in remote_models:
+				_lobby_closed.rpc_id(id)
+		else:
+			_lobby_closed.rpc_id(_SERVER_ID)
 		_peer.host.flush()
 	_clear_session()
 
@@ -140,13 +175,12 @@ func is_driving() -> bool:
 func start_drive() -> Error:
 	if not _hosting or _driving:
 		return ERR_UNAVAILABLE
-	var result := OK
-	ranked = _ready_to_drive and not endless
-	if _ready_to_drive:
-		result = rpc_id(_other_id, "_receive_start", 8.0, ranked)
-	if result == OK:
-		_begin_drive()
-	return result
+	ranked = population() == 2 and not endless
+	_opponent = int(remote_models.keys()[0]) if ranked else 0
+	for id: int in remote_models:
+		_receive_start.rpc_id(id, 8.0, ranked)
+	_begin_drive()
+	return OK
 
 
 func publish(delta: float, pose: Transform3D, speed: float, steering: float,
@@ -158,25 +192,34 @@ func publish(delta: float, pose: Transform3D, speed: float, steering: float,
 	if _send_elapsed < _SEND_INTERVAL:
 		return
 	_send_elapsed = fposmod(_send_elapsed, _SEND_INTERVAL)
-	_receive_snapshot.rpc_id(_other_id, pose.origin, pose.basis.get_rotation_quaternion(), speed, steering)
+	var rotation := pose.basis.get_rotation_quaternion()
+	if _hosting:
+		_send_pose(_SERVER_ID, pose.origin, rotation, speed, steering)
+	else:
+		_receive_snapshot.rpc_id(_SERVER_ID, pose.origin, rotation, speed, steering)
 
 
 func publish_lights(light_bits: int, indicator: int) -> void:
 	if not _driving or not _ready_to_drive or (light_bits == _last_light_bits and indicator == _last_indicator):
 		return
-	if rpc_id(_other_id, "_receive_lights", light_bits, indicator) == OK:
-		_last_light_bits = light_bits
-		_last_indicator = indicator
+	_last_light_bits = light_bits
+	_last_indicator = indicator
+	if _hosting:
+		_send_lights(_SERVER_ID, light_bits, indicator)
+	else:
+		_receive_lights.rpc_id(_SERVER_ID, light_bits, indicator)
 
 
 func _process(_delta: float) -> void:
 	if _at_finish and ranked and not result_sent and not _hosting:
 		cross_line()
-	if _handshake_deadline > 0 and Time.get_ticks_msec() >= _handshake_deadline:
-		if _hosting:
-			_disconnect_guest(_other_id)
-		else:
-			_fail("Le délai de connexion a expiré.")
+	var now := Time.get_ticks_msec()
+	if _hosting:
+		for id: int in _pending:
+			if now >= int(_pending[id]):
+				_disconnect_guest.call_deferred(id)
+	elif _handshake_deadline > 0 and now >= _handshake_deadline:
+		_fail("Le délai de connexion a expiré.")
 
 
 func _exit_tree() -> void:
@@ -191,8 +234,7 @@ func _valid_setup(port: int, car_index: int) -> bool:
 func _on_peer_connected(peer_id: int) -> void:
 	if not _hosting:
 		return
-	_other_id = peer_id
-	_handshake_deadline = Time.get_ticks_msec() + _TIMEOUT_MS
+	_pending[peer_id] = Time.get_ticks_msec() + _TIMEOUT_MS
 
 
 func _on_connected_to_server() -> void:
@@ -201,30 +243,42 @@ func _on_connected_to_server() -> void:
 
 
 func _on_peer_disconnected(peer_id: int) -> void:
-	if _hosting and peer_id == _other_id:
+	if _hosting:
 		_drop_guest(peer_id)
 
 
-func _disconnect_guest(peer_id: int) -> void:
-	if not _hosting or _other_id != peer_id or peer_id == 0:
-		return
-	_peer.disconnect_peer(peer_id)
-	_drop_guest(peer_id)
+func _disconnect_guest(id: int) -> void:
+	if _hosting and (_pending.has(id) or remote_models.has(id)):
+		_peer.disconnect_peer(id)
+		_drop_guest(id)
 
 
-func _drop_guest(peer_id: int) -> void:
-	if _other_id != peer_id:
+func _drop_guest(id: int) -> void:
+	_pending.erase(id)
+	if not remote_models.has(id):
 		return
-	ranked = false
-	var was_ready := _ready_to_drive
-	_other_id = 0
-	_ready_to_drive = false
-	_handshake_deadline = 0
-	_last_light_bits = -1
-	_last_indicator = -1
-	if was_ready:
-		remote_left.emit()
-	status_changed.emit("Salon ouvert. Une place est libre.")
+	_slots.erase(id)
+	_forget(id)
+	for other: int in remote_models:
+		_receive_departure.rpc_id(other, id)
+	status_changed.emit("Salon ouvert · %d/%d joueurs" % [population(), CAPACITY])
+
+
+func _forget(id: int) -> void:
+	remote_models.erase(id)
+	positions.erase(id)
+	_light_states.erase(id)
+	_ready_to_drive = not remote_models.is_empty()
+	if ranked and _opponent == id:
+		ranked = false
+		contest_cancelled.emit()
+	remote_left.emit(id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_departure(id: int) -> void:
+	if _accepted and remote_models.has(id):
+		_forget(id)
 
 
 func _on_connection_failed() -> void:
@@ -236,13 +290,20 @@ func _on_server_disconnected() -> void:
 
 
 func _is_partner() -> bool:
-	return _peer != null and _other_id != 0 and multiplayer.get_remote_sender_id() == _other_id
+	return _peer != null and remote_models.has(multiplayer.get_remote_sender_id())
 
 
 func _clear_session() -> void:
 	ranked = false
 	result_sent = false
-	var had_remote := _ready_to_drive
+	var departing := remote_models.keys()
+	remote_models.clear()
+	positions.clear()
+	_slots.clear()
+	_pending.clear()
+	_light_states.clear()
+	grid_slot = 0
+	_opponent = 0
 	var peer := _peer
 	_peer = null
 	_hosting = false
@@ -257,7 +318,6 @@ func _clear_session() -> void:
 	_expected_room = ""
 	_accepted = false
 	_retry_after.clear()
-	_other_id = 0
 	_car_index = -1
 	_ready_to_drive = false
 	_driving = false
@@ -268,8 +328,8 @@ func _clear_session() -> void:
 	if peer:
 		multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 		peer.close()
-	if had_remote:
-		remote_left.emit()
+	for id: int in departing:
+		remote_left.emit(id)
 
 
 func _fail(reason: String) -> void:
@@ -283,7 +343,7 @@ func _fail(reason: String) -> void:
 func _begin_drive() -> void:
 	_at_finish = false
 	_round_started_ms = Time.get_ticks_msec()
-	_guest_position = Vector3.INF
+	positions.clear()
 	result_sent = false
 	_rematch_local = false
 	_rematch_remote = false
@@ -295,13 +355,14 @@ func _begin_drive() -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _receive_intro(protocol: int, car_index: int, code: String, expected: String) -> void:
-	if not _hosting or not _is_partner() or _ready_to_drive:
+	var id := multiplayer.get_remote_sender_id()
+	if not _hosting or not _pending.has(id) or remote_models.has(id):
 		return
 	var now := Time.get_ticks_msec()
 	for address in _retry_after.keys():
 		if _retry_after[address] <= now:
 			_retry_after.erase(address)
-	var address := _peer.get_peer(_other_id).get_remote_address()
+	var address := _peer.get_peer(id).get_remote_address()
 	var reason := ""
 	if protocol != PROTOCOL or car_index < 0 or car_index >= car_count:
 		reason = "Version du salon incompatible."
@@ -314,32 +375,55 @@ func _receive_intro(protocol: int, car_index: int, code: String, expected: Strin
 			_retry_after[address] = now + 3000
 		reason = "Code du salon incorrect."
 	if not reason.is_empty():
-		_receive_rejection.rpc_id(_other_id, reason)
+		_receive_rejection.rpc_id(id, reason)
 		_peer.host.flush()
 		# Give the reliable rejection a chance to arrive before disconnecting.
-		_handshake_deadline = now + 500
+		_pending[id] = now + 500
 		return
-	_ready_to_drive = true
-	_handshake_deadline = 0
-	_receive_accept.rpc_id(_other_id, _car_index, endless, route_seed, miami, shared_traffic)
-	remote_joined.emit(car_index)
+	_pending.erase(id)
+	var slot := 1
+	while slot in _slots.values():
+		slot += 1
+	_slots[id] = slot
+	_receive_accept.rpc_id(id, _car_index, endless, route_seed, miami, shared_traffic, slot)
+	for other: int in remote_models:
+		_receive_member.rpc_id(id, other, remote_models[other])
+		_receive_member.rpc_id(other, id, car_index)
+	_add_member(id, car_index)
 	session_ready.emit(true)
 	if _driving:
-		_receive_start.rpc_id(_other_id, station, false)
+		_receive_start.rpc_id(id, station, false)
+	for source: int in _light_states:
+		var state: Vector2i = _light_states[source]
+		_relay_lights.rpc_id(id, source, state.x, state.y)
+
+
+func _add_member(id: int, model: int) -> void:
+	if remote_models.has(id):
+		return
+	remote_models[id] = model
+	_ready_to_drive = true
+	remote_joined.emit(model, id)
 
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_accept(car_index: int, infinite: bool, seed: int, florida: bool, traffic: bool) -> void:
-	if not _is_partner() or _accepted or car_index < 0 or car_index >= car_count:
+func _receive_member(id: int, car_index: int) -> void:
+	if _accepted:
+		_add_member(id, car_index)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_accept(car_index: int, infinite: bool, seed: int, florida: bool, traffic: bool, slot: int) -> void:
+	if not _peer or _hosting or _accepted:
 		return
 	_accepted = true
 	shared_traffic = infinite and traffic
 	miami = florida
 	endless = infinite
 	route_seed = seed
-	_ready_to_drive = true
+	grid_slot = slot
 	_handshake_deadline = 0
-	remote_joined.emit(car_index)
+	_add_member(_SERVER_ID, car_index)
 	session_ready.emit(false)
 
 
@@ -347,13 +431,14 @@ func _receive_accept(car_index: int, infinite: bool, seed: int, florida: bool, t
 func _receive_start(at: float, contest: bool) -> void:
 	if _is_partner() and _ready_to_drive and not _driving and is_finite(at) and at >= 0.0:
 		ranked = contest and not endless
+		_opponent = _SERVER_ID if ranked else 0
 		spawn_station = maxf(0.0, at - 12.0) if at > 8.0 else 8.0
 		_begin_drive()
 
 
 @rpc("authority", "call_remote", "reliable")
 func _receive_rejection(reason: String) -> void:
-	if _is_partner() and not _ready_to_drive:
+	if not _hosting and not _accepted and _peer:
 		_fail.call_deferred(reason)
 
 
@@ -361,7 +446,7 @@ func _receive_rejection(reason: String) -> void:
 func _lobby_closed() -> void:
 	if _is_partner():
 		if _hosting:
-			_disconnect_guest.call_deferred(_other_id)
+			_disconnect_guest.call_deferred(multiplayer.get_remote_sender_id())
 		else:
 			_fail.call_deferred("L’hôte a fermé le salon.")
 
@@ -378,14 +463,43 @@ func _receive_snapshot(origin: Vector3, rotation: Quaternion, speed: float, stee
 	if absf(speed) > 250.0 or absf(steering) > 1.0:
 		return
 	if _hosting:
-		_guest_position = origin
-	remote_snapshot.emit(Transform3D(Basis(rotation.normalized()), origin), speed, steering)
+		var id := multiplayer.get_remote_sender_id()
+		positions[id] = origin
+		remote_snapshot.emit(Transform3D(Basis(rotation.normalized()), origin), speed, steering, id)
+		_send_pose(id, origin, rotation, speed, steering)
+
+
+func _send_pose(source: int, origin: Vector3, rotation: Quaternion, speed: float, steering: float) -> void:
+	for id: int in remote_models:
+		if id != source:
+			_relay_pose.rpc_id(id, source, origin, rotation, speed, steering)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _relay_pose(source: int, origin: Vector3, rotation: Quaternion, speed: float, steering: float) -> void:
+	if _driving and remote_models.has(source):
+		remote_snapshot.emit(Transform3D(Basis(rotation), origin), speed, steering, source)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _receive_lights(light_bits: int, indicator: int) -> void:
-	if _driving and _ready_to_drive and _is_partner() and light_bits == (light_bits & _LIGHT_MASK) and indicator >= 0 and indicator <= 3:
-		remote_lights_changed.emit(light_bits, indicator)
+func _receive_lights(bits: int, indicator: int) -> void:
+	if _hosting and _driving and _is_partner() and bits == (bits & _LIGHT_MASK) and indicator in range(4):
+		var id := multiplayer.get_remote_sender_id()
+		remote_lights_changed.emit(bits, indicator, id)
+		_send_lights(id, bits, indicator)
+
+
+func _send_lights(source: int, bits: int, indicator: int) -> void:
+	_light_states[source] = Vector2i(bits, indicator)
+	for id: int in remote_models:
+		if id != source:
+			_relay_lights.rpc_id(id, source, bits, indicator)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _relay_lights(source: int, bits: int, indicator: int) -> void:
+	if remote_models.has(source):
+		remote_lights_changed.emit(bits, indicator, source)
 
 # Only a fixed route started together counts. Joining in progress is free driving.
 func cross_line() -> void:
@@ -400,14 +514,14 @@ func cross_line() -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _claim_finish() -> void:
-	if _hosting and ranked and not result_sent and _is_partner() and _ready_to_drive:
+	if _hosting and ranked and not result_sent and multiplayer.get_remote_sender_id() == _opponent and _ready_to_drive:
 		# The last host-observed snapshot must agree with a plausible finish.
 		if _guest_position.distance_to(finish_point) <= 100.0 and Time.get_ticks_msec() - _round_started_ms >= course_length * 6.0:
 			_decide(false)
 
 func _decide(host_won: bool) -> void:
 	result_sent = true
-	_receive_result.rpc_id(_other_id, not host_won)
+	_receive_result.rpc_id(_opponent, not host_won)
 	race_decided.emit(host_won)
 
 @rpc("authority", "call_remote", "reliable")
@@ -420,18 +534,18 @@ func request_rematch() -> void:
 	if not ranked or not result_sent or _rematch_local:
 		return
 	_rematch_local = true
-	_vote_rematch.rpc_id(_other_id)
+	_vote_rematch.rpc_id(_opponent)
 	_try_rematch()
 
 @rpc("any_peer", "call_remote", "reliable")
 func _vote_rematch() -> void:
-	if ranked and result_sent and _is_partner():
+	if ranked and result_sent and multiplayer.get_remote_sender_id() == _opponent:
 		_rematch_remote = true
 		_try_rematch()
 
 func _try_rematch() -> void:
 	if _hosting and _rematch_local and _rematch_remote:
-		_restart_round.rpc_id(_other_id)
+		_restart_round.rpc_id(_opponent)
 		station = 8.0
 		spawn_station = 8.0
 		_begin_drive()

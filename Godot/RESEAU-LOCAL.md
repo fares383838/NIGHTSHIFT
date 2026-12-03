@@ -1,24 +1,10 @@
-# NIGHTSHIFT · Réseau local
+# Héberger et rejoindre NIGHTSHIFT
 
-## Rouler à deux
+1. Installe la même version du jeu sur tous les appareils. Choisis ta voiture et la destination dans le lobby.
+2. Dans **Serveurs → Héberger**, choisis le mode, le nom du salon et éventuellement un code. Garde le port UDP **7777** ou indique un port libre. Clique sur **Ouvrir le salon** puis sur **Lancer la course**.
+3. Sur le même Wi-Fi, sélectionne le salon dans la liste. À distance, l’hôte copie son IP publique et son port. Dans **Serveurs → Rejoindre par IP**, colle cette adresse et renseigne le code si nécessaire.
+4. Les adresses sont masquées à l’écran par défaut. Les boutons de copie restent utilisables. Si la box ne fournit pas son IP publique, **Chercher IP publique** la demande au service HTTPS ipify. Le salon accepte quatre pilotes au total et reste joignable pendant la conduite. Quitter en tant qu’hôte termine la session de tous les joueurs.
 
-1. Lance la même version de NIGHTSHIFT sur les deux PC et choisis ta voiture dans le showroom.
-2. Sur le premier PC, ouvre **Réseau local**, puis **Héberger**. Le salon affiche l’adresse locale à communiquer à l’invité.
-3. Sur le second PC, ouvre **Réseau local**, saisis l’adresse du premier PC et clique sur **Rejoindre**. Pour essayer avec deux fenêtres sur le même PC, utilise `127.0.0.1`.
-4. Quand les deux joueurs sont connectés, l’hôte clique sur **Prendre le volant**. Les deux voitures démarrent côte à côte sur la route de Yokohama.
-5. En conduite, **Pause → Quitter la session réseau** ferme la session. L’autre joueur revient au showroom.
+L’hôte tente automatiquement une redirection UDP par UPnP et la retire à la fermeture normale du salon. Avec « LAN uniquement », la connexion locale reste possible. Si ta box possède une IPv4 publique, tu peux aussi rediriger manuellement le port UDP du jeu et autoriser NIGHTSHIFT dans le pare-feu. Un accès sous CGNAT peut nécessiter un autre hôte disposant d’une IPv4 publique. Le port UDP 27889 sert à la découverte locale. L’annuaire en ligne est facultatif.
 
-La connexion utilise le port UDP **27888**. Sur deux PC, utilise le même réseau local et autorise NIGHTSHIFT sur le réseau privé si Windows affiche sa demande de pare-feu.
-
-## Comportement en session
-
-La session accueille un hôte et un invité en conduite libre. Chacun pilote sa propre voiture. Les voitures des joueurs traversent les contacts entre elles. Le trafic, les poursuites et la validation des records sont réservés aux courses solo. Les feux visibles à distance incluent les stops, les pleins phares, les clignotants et, sur la Golf, les feux de recul et antibrouillard. L’hôte lance la session et la connexion est directe.
-
-## Scripts Godot
-
-- `lan_session.gd` ouvre et ferme le `ENetMultiplayerPeer`, vérifie la version de protocole, annonce le modèle choisi et déclenche le départ. Les états lumineux transitent de façon fiable dès qu’ils changent. Les positions, orientations, vitesses et entrées de braquage sont envoyées environ 20 fois par seconde sur un flux ordonné sans retransmission.
-- `remote_lan_car.gd` instancie le modèle distant, interpole les positions avec un tampon d’environ 90 ms et utilise les mêmes modules visuels de feux que la voiture locale.
-- `main.gd` relie la session à la scène jouable, à la physique du joueur, aux commandes et aux fenêtres du showroom. `lan_ui.gd` présente les actions et les états de connexion.
-- `tests/lan_qa.gd` vérifie le protocole et les feux en boucle locale. `tests/lan_drive_qa.gd` fait rouler les deux instances du jeu avec `--lan-qa-host` sur l’une et `--lan-qa-client` sur l’autre.
-
-[Documentation Godot 4.7 sur le multijoueur haut niveau](https://docs.godotengine.org/en/4.7/tutorials/networking/high_level_multiplayer.html)
+L’hôte choisit la carte, la graine et les secteurs, simule le trafic partagé de l’autoroute infinie et relaie les déplacements et les feux des joueurs admis. Un Chrono démarré à deux conserve le duel classé. À trois ou quatre au départ, la conduite est libre. L’indicateur de latence mesure le lien avec l’hôte, ou la moyenne des invités sur l’appareil hôte.

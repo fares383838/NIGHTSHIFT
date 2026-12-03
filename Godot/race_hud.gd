@@ -138,8 +138,9 @@ func _build_route() -> void:
 	game.progress = _bar(CYAN, 2)
 	game.hud.add_child(game.progress)
 	ui._pin(game.progress, Control.PRESET_TOP_LEFT, Rect2(45, 117, 202, 2))
-	game.overtakes_label = ui._label("", 1, Color.TRANSPARENT)
+	game.overtakes_label = ui._label("", 15, CYAN)
 	game.hud.add_child(game.overtakes_label)
+	ui._pin(game.overtakes_label, Control.PRESET_TOP_LEFT, Rect2(45, 122, 240, 24))
 	game.overtakes_label.hide()
 
 

@@ -49,8 +49,8 @@ func broadcast(dt: float) -> void:
 		_packet[k+7] = float(car.dynamics.brake > 0.08)
 		_packet[k+8] = game.traffic_ai.indicator_direction(car)
 		_packet[k+9] = game.elapsed - float(car.signal_at)
-	# Host sessions have exactly one admitted guest.
-	receive.rpc_id(game.lan._other_id, _packet)
+	for id: int in game.lan.remote_models:
+		receive.rpc_id(id, _packet)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered", 1)

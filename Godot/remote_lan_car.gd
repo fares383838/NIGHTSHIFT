@@ -31,6 +31,7 @@ var _signals: SignalMeshes
 var _high_beams: HighBeamRig
 var _light_bits := Session.PARKING
 var _indicator := Lamps.Indicator.OFF
+var _exhaust := preload("res://arcade_feel.gd").new()
 var _signal_clock := 0.0
 
 
@@ -40,6 +41,9 @@ func build(scene: PackedScene, info: Dictionary, signal_lenses: PackedStringArra
 	add_child(model)
 	_rig = Visuals.new(model, info)
 	Paint.apply(model, str(info["paint"]), Color("#183f93") if info["code"] == "BNR34" else null)
+	_rig._body.add_child(_exhaust)
+	_exhaust.position = -Visuals.BODY_PIVOT
+	_exhaust.build(info)
 	_signals = SignalMeshes.new()
 	_rig._body.add_child(_signals)
 	_signals.position = -Visuals.BODY_PIVOT
@@ -74,6 +78,8 @@ func receive_snapshot(pose: Transform3D, speed: float, steering: float) -> void:
 
 
 func set_lights(light_bits: int, indicator: int) -> void:
+	if light_bits & Session.FLAME and not (_light_bits & Session.FLAME):
+		_exhaust.flame_time = .15
 	_light_bits = light_bits
 	_high_beams.set_enabled((light_bits & Session.HIGH_BEAMS) != 0)
 	var golf := _rig._golf_rear_lamps
@@ -93,6 +99,7 @@ func set_lights(light_bits: int, indicator: int) -> void:
 func _process(delta: float) -> void:
 	if not _rig or _snapshots.is_empty():
 		return
+	_exhaust.advance(delta, 0, 0, 0.0, false, OS.has_feature("mobile"))
 	var time := Time.get_ticks_usec() * 0.000001 - _INTERPOLATION_DELAY
 	while _snapshots.size() > 2 and _snapshots[1].time <= time:
 		_snapshots.pop_front()

@@ -275,7 +275,7 @@ func _downtown(f:Transform3D, style:int, lot:int, k:int) -> void:
 			_item(1,f,Vector3(x,base+2.3,z),Vector3(.18,4.6,.18),Color("#82858a"))
 			_item(2,f,Vector3(x,base+4.65,z),Vector3(.25,.25,.25),Color("#ff644d"))
 
-func _block(k:int,section:int,style:int) -> Array:
+func _block(k:int,section:int,style:int, with_skyline := true) -> Array:
 	var key := Vector3i(k,section,style)
 	if cache.has(key):
 		return cache[key]
@@ -325,7 +325,8 @@ func _block(k:int,section:int,style:int) -> Array:
 		var f := Route.local_frame(k,section,24.+j*51.)
 		_item(Detail.PROMENADE,f,Vector3(25.,-.84,-13),Vector3.ONE,Color.WHITE)
 		_item(Detail.BEACH,f,Vector3(-23.,-1.6,-13.),Vector3.ONE,Color.WHITE,.21*j)
-		_downtown(f,style,j,k)
+		if with_skyline:
+			_downtown(f,style,j,k)
 	var hut := Route.local_frame(k,section,127.)
 	_item(Detail.LIFEGUARD,hut,Vector3(-26.,-1.6,0),Vector3.ONE,Color.WHITE)
 	if style==2 and route is CoastRoute:

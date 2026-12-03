@@ -20,6 +20,9 @@ var buffers := []
 var frame_rows: Array[Transform3D] = []
 var extra := PackedFloat32Array()
 var palm_kits := []
+const TOWERS := [preload("res://scenes/environment/financial_district/tidal_exchange.tscn"), preload("res://scenes/environment/financial_district/meridian.tscn"), preload("res://scenes/environment/financial_district/biscayne_house.tscn"), preload("res://scenes/environment/financial_district/prism.tscn"), preload("res://scenes/environment/financial_district/azul_court.tscn"), preload("res://scenes/environment/financial_district/solstice.tscn")]
+var tower_slots := []
+var foundation_slots: Array[MultiMesh] = []
 var palm_slots := []
 var signs := ["DOWNTOWN", "SOUTH BEACH", "I-95 NORTH", "AIRPORT"]
 
@@ -51,13 +54,21 @@ func prepare(world) -> void:
 	lining.shader = preload("res://miami_tunnel.gdshader")
 	extra.resize(27)
 	frame_rows.resize(27)
+	var masonry := StandardMaterial3D.new()
+	masonry.albedo_color = Color("#d6c6b3")
+	masonry.roughness = .88
+	var street := StandardMaterial3D.new()
+	street.albedo_color = Color("#7d7880")
+	street.roughness = .84
+	var sidewalk := ShaderMaterial.new()
+	sidewalk.shader = preload("res://miami_quay.gdshader")
 	for slot in tiles.size():
 		var tile := tiles[slot]
 		var strips: Array[MeshInstance3D] = []
-		for type in [Deck.Surface.ROAD,Deck.Surface.LAND,Deck.Surface.LINING]:
+		for type in [Deck.Surface.ROAD,Deck.Surface.LAND,Deck.Surface.LINING,Deck.Surface.QUAY,Deck.Surface.RAMP]:
 			var part := Deck.new()
 			tile.add_child(part)
-			part.setup(type,[road,shore,lining][type])
+			part.setup(type,[road,shore,lining,sidewalk,street][type])
 			strips.append(part)
 		decks.append(strips)
 		var groups := []
@@ -100,12 +111,35 @@ func prepare(world) -> void:
 			piece.position = Vector3(part.x,part.y,part.z)
 			piece.scale = Vector3(part.w,2.15 if part.w == 10.8 else (.25 if part.w>1 else 9.6),.18)
 			sign.add_child(piece)
-		var palms := [[],[],[]]
-		for row: Array in palms:
-			row.resize(PALM_ROWS)
+		var palms: Array[MultiMeshInstance3D] = []
+		for prototype in palm_groups:
+			var node := _batch(tile, prototype.mesh, PALM_ROWS)
+			palms.append(node)
 		palm_slots.append(palms)
+		var skyline: Array[MeshInstance3D] = []
+		for scene: PackedScene in TOWERS:
+			var tower := scene.instantiate() as MeshInstance3D
+			tower.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			tile.add_child(tower)
+			skyline.append(tower)
+		tower_slots.append(skyline)
+		var foundation := _batch(tile,shapes[0],64)
+		foundation.material_override = masonry
+		foundation_slots.append(foundation.multimesh)
 	cache.clear()
 	last_cell = -100
+
+func _batch(tile: Node3D, model: Mesh, count: int) -> MultiMeshInstance3D:
+	var node := MultiMeshInstance3D.new()
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = model
+	batch.instance_count = count
+	batch.visible_instance_count = 0
+	node.multimesh = batch
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tile.add_child(node)
+	return node
 
 func _yacht() -> ArrayMesh:
 	var st := SurfaceTool.new()
@@ -151,14 +185,13 @@ func _build_kits() -> void:
 				batches.append([])
 			if biome == B.COAST:
 				# Read the existing Ocean Drive recipe once at load time.
-				_block(0,0,variant)
+				_block(0,0,variant,false)
 				# Old decorative bridge arches belong to fixed Miami only.
 			else:
 				_common(biome,variant)
 				match biome:
 					B.BRIDGE: _bridge(variant)
 					B.TUNNEL: _tunnel(variant)
-					B.CITY: _district(variant)
 					B.PORT: _marina(variant)
 			kits.append(batches)
 			for i in shapes.size():
@@ -168,6 +201,8 @@ func _common(biome: int,v: int) -> void:
 	for i in 26:
 		var z := -5.-10*i
 		for x: float in [-6.12,6.7,19.52]:
+			if biome == B.CITY and x > 19.0:
+				continue # The city kit opens the shoulder at both ramp junctions.
 			if biome == B.BRIDGE:
 				_box_at(Vector3(x,.64,z),Vector3(.17,.17,10.08),STEEL)
 				_box_at(Vector3(x,1.07,z),Vector3(.13,.12,10.08),CREAM)
@@ -199,8 +234,6 @@ func _bridge(v: int) -> void:
 				_bar(Vector3(x-side*(4.4-j*.23),47-j*.74,z),Vector3(x,1.2,at),.19,STEEL)
 				_bar(Vector3(x-side*(4.4-j*.23),47-j*.74,z)+Vector3.UP*.2,Vector3(x,1.42,at),.09,[BLUE,ROSE,Color("#97acff")][(v+j)%3],2)
 	_box_at(Vector3(6.65,39,z),Vector3(25.5,1.4,2.4),CREAM)
-	for i in 2:
-		_downtown(Transform3D(Basis.IDENTITY,Vector3(220,-1,-45-i*132)),v,i,4)
 
 func _tunnel(v: int) -> void:
 	var tint: Color = [Color("#e2e8f3"),BLUE,GOLD,Color("#f5d4ad")][v]
@@ -222,31 +255,12 @@ func _tunnel(v: int) -> void:
 			var b := PI*(j+1)/8.
 			_bar(Vector3(6.7+14.4*cos(a),4.6+6.6*sin(a),z),Vector3(6.7+14.4*cos(b),4.6+6.6*sin(b),z),.75,STEEL)
 
-func _district(v: int) -> void:
-	for i in 5:
-		var z := -24.-i*51
-		var f := Transform3D(Basis.IDENTITY,Vector3(-32.,0,z))
-		_downtown(f,v,i,5)
-		if i%2 == v%2:
-			var left := Transform3D(Basis(Vector3.UP,PI),Vector3(29,0,z))
-			_downtown(left,v,i,6)
-	# Elevated ramp traces a continuous flyover outside the driving envelope.
-	for i in 13:
-		var z := -i*20.-10
-		var a := PI*(i+.5)/13
-		var x := 29.+12*sin(a)*sin(a)
-		var y := 2.2+6.2*sin(a)*sin(a)
-		_item(0,Transform3D.IDENTITY,Vector3(x,y,z),Vector3(6.5,.78,20.45),STEEL,-.15*sin(2*a))
-		_box_at(Vector3(x-3.16,y+.62,z),Vector3(.26,.6,20.45),CREAM)
-		if i%3==1:
-			_box_at(Vector3(x,y*.5,z),Vector3(1.8,y,2.2),CREAM)
-
 func _marina(v: int) -> void:
 	for i in 3:
 		var z := -38.-i*85+v*2
 		var x := 50.+posmod(i+v,3)*8.
-		_box_at(Vector3(x,4.3,z),Vector3(28,9.6,44.),[CREAM,STEEL,Color("#cfaba0")][i])
-		_box_at(Vector3(x,9.25,z),Vector3(29,.5,45),STEEL)
+		_box_at(Vector3(x,3.94,z),Vector3(28,9.6,44.),[CREAM,STEEL,Color("#cfaba0")][i])
+		_box_at(Vector3(x,8.9,z),Vector3(29,.5,45),STEEL)
 		for j in 6:
 			_box_at(Vector3(x-14.1,5.8,z-17+j*6.2),Vector3(.24,1.3,3.4),GOLD,2)
 		_box_at(Vector3(-44.,-2.65,z),Vector3(24,1.8,3.),STEEL)
@@ -254,7 +268,7 @@ func _marina(v: int) -> void:
 		if (v+i)%3==0:
 			for stack in 7:
 				var tint: Color=[ROSE,BLUE,GOLD,STEEL][(stack+v)%4]
-				_box_at(Vector3(x+21+stack%3*3,1.1+floori(stack/3.)*2.4,z+15),Vector3(2.7,2.25,11.5),tint)
+				_box_at(Vector3(x+21+stack%3*3,0.27+floori(stack/3.)*2.4,z+15),Vector3(2.7,2.25,11.5),tint)
 			continue
 		var crane := Vector3(98+v*4,0,z)
 		for n in 5:
@@ -273,6 +287,9 @@ func _marina(v: int) -> void:
 
 
 func begin(seed_value: int, director: Callable = Callable(), budget: PerformanceManager = null) -> void:
+	warm_index = -2147483648
+	warm_group = 0
+	warm_item = 0
 	street_seed = seed_value
 	itinerary.reset(seed_value,director)
 	for tile in tiles:
@@ -302,6 +319,7 @@ func _begin_slot(slot: int,index: int) -> void:
 	var mode := chapter.x
 	var tile := tiles[slot]
 	tile.set_meta("index",-2147483648)
+	tile.hide()
 	tile.set_meta("coast",mode==B.COAST)
 	tile.transform = itinerary.anchor(index)
 	var inverse := tile.transform.affine_inverse()
@@ -310,9 +328,9 @@ func _begin_slot(slot: int,index: int) -> void:
 		frame_rows[i] = inverse*itinerary.frame(at)
 		extra[i] = itinerary.extension(at)
 	for deck: Deck in decks[slot]:
-		deck.visible = deck.mode==Deck.Surface.ROAD or (deck.mode==Deck.Surface.LAND and mode!=B.BRIDGE) or (deck.mode==Deck.Surface.LINING and mode==B.TUNNEL)
+		deck.visible = deck.mode==Deck.Surface.ROAD or (deck.mode==Deck.Surface.LAND and mode not in [B.BRIDGE,B.CITY]) or (deck.mode==Deck.Surface.LINING and mode==B.TUNNEL) or (deck.mode in [Deck.Surface.QUAY,Deck.Surface.RAMP] and mode==B.CITY)
 		if deck.visible:
-			deck.fit(frame_rows,extra)
+			deck.fit(frame_rows,extra,(index-chapter.y)*Route.LENGTH,chapter.z*Route.LENGTH)
 	var road: Deck = decks[slot][0]
 	road.set_instance_shader_parameter("entry_extra",extra[0])
 	road.set_instance_shader_parameter("exit_extra",extra[26])
@@ -344,6 +362,7 @@ func _fill_group(slot: int,mode: int,kit: Array,g: int,start: int,stop: int) -> 
 			data[j+1]=c.g
 			data[j+2]=c.b
 			data[j+3]=c.a
+		buffers[slot][g]=data
 		if stop==entries.size():
 			group.buffer=data
 	if stop==entries.size():
@@ -356,6 +375,89 @@ func _previous_coast_index(index: int) -> int:
 		previous = sector.y - 1
 		sector = itinerary.chapter(previous)
 	return previous
+
+func _raw_tower_order(index: int) -> PackedInt32Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(street_seed,index,0x4349))
+	var order := PackedInt32Array([0,1,2,3,4,5])
+	for i in range(order.size()-1,0,-1):
+		var j := rng.randi_range(0,i)
+		var prev := order[i]
+		order[i] = order[j]
+		order[j] = prev
+	return order
+
+func tower_order(index: int) -> PackedInt32Array:
+	var previous := index-1
+	var ch := itinerary.chapter(previous)
+	while ch.x not in [B.COAST,B.CITY,B.PORT]:
+		previous = ch.y-1
+		ch = itinerary.chapter(previous)
+	var order := _raw_tower_order(index)
+	if order[0] == _raw_tower_order(previous)[-1]:
+		var swap := order[1]
+		order[1] = order[0]
+		order[0] = swap
+	return order
+
+func _dress_city(slot: int,index: int,chapter: Vector3i) -> void:
+	var ground := foundation_slots[slot]
+	var urban := chapter.x in [B.COAST,B.CITY,B.PORT]
+	for tower: MeshInstance3D in tower_slots[slot]:
+		tower.visible = urban
+		if not urban:
+			tower.transform = Transform3D.IDENTITY
+	ground.visible_instance_count = 0
+	if not urban:
+		return
+	var order := tower_order(index)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(street_seed,index,0x5044))
+	for lot in order.size():
+		var tower: MeshInstance3D = tower_slots[slot][order[lot]]
+		var width := rng.randf_range(.91,1.08)
+		var height := rng.randf_range(.88,1.16)
+		var along := (lot+.5)*Route.LENGTH/order.size()+rng.randf_range(-2.2,2.2)
+		var x := rng.randf_range(79.,97.)
+		if chapter.x==B.CITY and (index+lot)%2==0:
+			x = -rng.randf_range(42.,65.)
+		elif chapter.x==B.PORT:
+			x += 64.
+		var placement := _warp(Transform3D(Basis(Vector3.UP,-PI/2 if x>0 else PI/2),Vector3(x,Deck.CITY_GRADE+.32,-along)))
+		var model_scale := Vector3(width,height,width)
+		var bounds := tower.mesh.get_aabb()
+		tower.transform = placement.scaled_local(model_scale)
+		tower.transform.origin -= tower.transform.basis.y*bounds.position.y
+		var centre := bounds.get_center()*model_scale
+		var slab := placement.translated_local(Vector3(centre.x,-.82,centre.z))
+		ground.set_instance_transform(lot,slab.scaled_local(Vector3(bounds.size.x*width+1.6,1.64,bounds.size.z*width+1.6)))
+	var pieces := order.size()
+	if chapter.x==B.CITY:
+		# Close the two exposed ends of the quays where a different shoreline begins.
+		if index==chapter.y or index==chapter.y+chapter.z-1:
+			var row := 0 if index==chapter.y else Deck.STRIPS
+			var left_edge := -128.-extra[row]
+			for limits: Vector2 in [Vector2(left_edge,-6.15-extra[row]),Vector2(Deck.EDGE,144.)]:
+				var cap := frame_rows[row].translated_local(Vector3((limits.x+limits.y)*.5,-6.42,0))
+				ground.set_instance_transform(pieces,cap.scaled_local(Vector3(limits.y-limits.x,11.16,.22)))
+				pieces+=1
+		var length := chapter.z*Route.LENGTH
+		var start := (index-chapter.y)*Route.LENGTH
+		for row in Deck.STRIPS:
+			var station := start+(row+.5)*10
+			var edge_distance := minf(station,length-station)
+			if edge_distance>100:
+				var barrier := _warp(Transform3D(Basis.IDENTITY, Vector3(Deck.EDGE-.06,.38,-(row+.5)*10)))
+				ground.set_instance_transform(pieces,barrier.scaled_local(Vector3(.24,.76,10.06)))
+				pieces+=1
+			if row%4==2 and edge_distance>120:
+				var cross_section := Deck.ramp_section(station,length)
+				var top := cross_section.y-.53
+				var bottom := Deck.CITY_GRADE-.65
+				var pier := _warp(Transform3D(Basis.IDENTITY,Vector3(cross_section.x,(top+bottom)*.5,-(row+.5)*10)))
+				ground.set_instance_transform(pieces,pier.scaled_local(Vector3(2.15,top-bottom,2.0)))
+				pieces+=1
+	ground.visible_instance_count = pieces
 
 func _finish_slot(slot: int,index: int) -> void:
 	var chapter := itinerary.chapter(index)
@@ -370,11 +472,14 @@ func _finish_slot(slot: int,index: int) -> void:
 		for hotel: MeshInstance3D in hotel_slots[slot]:
 			hotel.transform = _warp(hotel.transform)
 		for v in 3:
+			var palm: MultiMesh = palm_slots[slot][v].multimesh
+			palm.visible_instance_count=PALM_ROWS
 			for n in PALM_ROWS:
 				var placement: Transform3D = palm_kits[posmod(layout_seed, palm_kits.size())][v][n]
 				if placement.origin.x > 20.0:
 					placement.origin.z += float(posmod(hash(Vector3i(layout_seed,v,n)),701)-350)*.01
-				palm_slots[slot][v][n] = tile.transform*_warp(placement)
+				palm.set_instance_transform(n,_warp(placement))
+	_dress_city(slot,index,chapter)
 	var next := itinerary.chapter(chapter.y+chapter.z)
 	var remaining := chapter.y+chapter.z-index
 	var board: Label3D = boards[slot]
@@ -437,21 +542,16 @@ func advance(station: float,budget: PerformanceManager=null) -> void:
 	last_cell=cell
 	_budget_tier=reach
 	active_segments=0
-	var counts := PackedInt32Array([0,0,0])
 	var palm_reach := 2 if low else (3 if _mobile_view else 5)
 	for i in tiles.size():
 		var index := cell-2+posmod(i-cell+2,tiles.size())
 		var tile := tiles[i]
-		tile.visible=index<=cell+reach
-		if not tile.visible:
+		if index>cell+reach:
+			tile.hide()
 			continue
 		active_segments+=1
 		if tile.get_meta("index",-2147483648)!=index:
 			_refit(i,index)
-		if index<=cell+palm_reach and tile.get_meta("coast",false):
-			for v in 3:
-				for t: Transform3D in palm_slots[i][v]:
-					palm_groups[v].set_instance_transform(counts[v],t)
-					counts[v]+=1
-	for v in 3:
-		palm_groups[v].visible_instance_count=counts[v]
+		for palm: MultiMeshInstance3D in palm_slots[i]:
+			palm.visible = index<=cell+palm_reach and tile.get_meta("coast",false)
+		tile.show()

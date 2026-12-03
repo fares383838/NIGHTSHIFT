@@ -1,5 +1,6 @@
 extends SceneTree
 
+const Voyage = preload("res://miami_voyage.gd")
 const Game = preload("res://main.gd")
 
 func _initialize() -> void:
@@ -149,7 +150,14 @@ func verify_coastal_returns(pool: Node3D) -> void:
 
 func verify_palms(pool: Node3D) -> void:
 	assert(pool.palm_groups.size() == 3)
-	for group: MultiMesh in pool.palm_groups:
+	var groups: Array[MultiMesh] = []
+	if pool is Voyage:
+		for node: MultiMeshInstance3D in pool.palm_slots[0]:
+			assert(node.is_visible_in_tree() and node.get_parent()==pool.tiles[0])
+			groups.append(node.multimesh)
+	else:
+		groups.assign(pool.palm_groups)
+	for group: MultiMesh in groups:
 		assert(group.visible_instance_count > 0 and group.visible_instance_count <= group.instance_count)
 		var bounds := group.mesh.get_aabb()
 		assert(absf(bounds.position.y) < 0.003)

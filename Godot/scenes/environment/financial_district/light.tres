@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://scenes/environment/financial_district/trim.gdshader" id="1"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/metalness = 0.05
+shader_parameter/rough = 0.34
+shader_parameter/emission = 2.1

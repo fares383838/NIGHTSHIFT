@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/financial_district/azul_court.res" id="1_sxcsv"]
+
+[node name="AzulCourt" type="MeshInstance3D" unique_id=887325525]
+mesh = ExtResource("1_sxcsv")

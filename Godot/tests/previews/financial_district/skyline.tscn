@@ -1,0 +1,104 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/environment/financial_district/tidal_exchange.tscn" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/environment/financial_district/meridian.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/environment/financial_district/biscayne_house.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/environment/financial_district/prism.tscn" id="4"]
+[ext_resource type="PackedScene" path="res://scenes/environment/financial_district/azul_court.tscn" id="5"]
+[ext_resource type="PackedScene" path="res://scenes/environment/financial_district/solstice.tscn" id="6"]
+[ext_resource type="Shader" path="res://miami_sky.gdshader" id="skyshader"]
+[ext_resource type="Texture2D" path="res://assets/environment/miami/sunset_clouds.png" id="clouds"]
+[ext_resource type="Script" path="res://tests/previews/financial_district/gallery.gd" id="preview"]
+
+[sub_resource type="ShaderMaterial" id="skymat"]
+shader = ExtResource("skyshader")
+shader_parameter/wisps = ExtResource("clouds")
+
+[sub_resource type="Sky" id="sky"]
+sky_material = SubResource("skymat")
+
+[sub_resource type="Environment" id="env"]
+background_mode = 2
+sky = SubResource("sky")
+ambient_light_source = 2
+ambient_light_color = Color(0.8588,0.7529,0.8039,1)
+ambient_light_sky_contribution = 0.38
+ambient_light_energy = 0.69
+reflected_light_source = 2
+background_energy_multiplier = 0.82
+tonemap_mode = 2
+tonemap_exposure = 0.84
+tonemap_white = 3.65
+glow_enabled = true
+glow_intensity = 0.18
+glow_hdr_threshold = 1.85
+fog_enabled = true
+fog_mode = 1
+fog_depth_begin = 150.0
+fog_depth_end = 2350.0
+fog_light_color = Color(0.851,0.643,0.741,1)
+fog_sky_affect = 0.06
+fog_sun_scatter = 0.11
+
+[sub_resource type="Shader" id="paving_shader"]
+code = "shader_type spatial;
+varying vec2 tile;
+void vertex(){tile=(MODEL_MATRIX*vec4(VERTEX,1.)).xz;}
+void fragment(){
+ vec2 q=tile/vec2(2.4,1.35);
+ q.x+=.5*mod(floor(q.y),2.);
+ vec2 joins=min(fract(q),1.-fract(q))/max(fwidth(q),vec2(.0001));
+ float fill=smoothstep(.0,1.15,min(joins.x,joins.y));
+ float patch=fract(sin(dot(mod(floor(q),64.),vec2(21.3,36.1)))*1437.4);
+ ALBEDO=vec3(.34,.265,.225)*(.88+.12*patch)*mix(.68,1.,fill);
+ ROUGHNESS=.84;SPECULAR=.18;
+}"
+
+[sub_resource type="ShaderMaterial" id="paving"]
+shader = SubResource("paving_shader")
+
+[sub_resource type="BoxMesh" id="ground"]
+material = SubResource("paving")
+size = Vector3(900, 0.4, 750)
+
+[node name="FinancialDistrictGallery" type="Node3D"]
+script = ExtResource("preview")
+
+[node name="Atmosphere" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+light_color = Color(1,0.8118,0.6039,1)
+light_energy = 0.67
+light_specular = 0.22
+shadow_enabled = true
+directional_shadow_max_distance = 410.0
+
+[node name="Promenade" type="Node3D" parent="."]
+rotation = Vector3(0,-2.83,0)
+
+[node name="Pavement" type="MeshInstance3D" parent="Promenade"]
+position = Vector3(0,-0.2,0)
+mesh = SubResource("ground")
+
+[node name="tidal_exchange" parent="Promenade" instance=ExtResource("1")]
+position = Vector3(-88,0,0)
+
+[node name="meridian" parent="Promenade" instance=ExtResource("2")]
+position = Vector3(-53,0,0)
+
+[node name="biscayne_house" parent="Promenade" instance=ExtResource("3")]
+position = Vector3(-17,0,0)
+
+[node name="prism" parent="Promenade" instance=ExtResource("4")]
+position = Vector3(17,0,0)
+
+[node name="azul_court" parent="Promenade" instance=ExtResource("5")]
+position = Vector3(52,0,0)
+
+[node name="solstice" parent="Promenade" instance=ExtResource("6")]
+position = Vector3(90,0,0)
+
+[node name="Camera" type="Camera3D" parent="."]
+current = true
+far = 2600.0

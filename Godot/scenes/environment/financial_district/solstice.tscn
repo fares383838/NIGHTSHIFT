@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/financial_district/solstice.res" id="1_wh08b"]
+
+[node name="Solstice" type="MeshInstance3D" unique_id=947708836]
+mesh = ExtResource("1_wh08b")

@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/financial_district/meridian.res" id="1_nj5ea"]
+
+[node name="Meridian" type="MeshInstance3D" unique_id=531312453]
+mesh = ExtResource("1_nj5ea")

@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/financial_district/prism.res" id="1_vk15w"]
+
+[node name="Prism" type="MeshInstance3D" unique_id=535545781]
+mesh = ExtResource("1_vk15w")

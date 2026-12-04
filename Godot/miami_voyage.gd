@@ -71,7 +71,7 @@ func prepare(world) -> void:
 	_city_compact = low
 	_mobile_view = int(world._night_profile) >= 0 or bool(world._mobile)
 	route = itinerary
-	city_catalog.prepare()
+	city_catalog.prepare(_mobile_view)
 	# The parent prepares the shared hotel meshes and palm pool.
 	var boat := _yacht()
 	var float_mat := ShaderMaterial.new()
@@ -516,7 +516,8 @@ func city_layout(index: int) -> Dictionary:
 		var previous := _prior_city_index(index)
 		var prior_sector := itinerary.chapter(previous).x
 		if chapter.x!=B.CITY and prior_sector!=B.CITY:
-			# Preserve the approved beach/dock lineup and RNG exactly.
+			# These two non-urban curb palettes stay disjoint, including their
+			# new coast/dock buildings; each has its own protected tail.
 			plan.models=[Catalog.order(street_seed,index,chapter.x,previous,prior_sector,false),
 				Catalog.order(street_seed,index,chapter.x,previous,prior_sector,true)]
 		else:
@@ -540,14 +541,21 @@ func _place_building(slot: int, lot: int, id: int, frontage: bool, site: Vector3
 		rng: RandomNumberGenerator) -> Transform3D:
 	var node: MeshInstance3D = hotel_slots[slot][lot] if frontage else tower_slots[slot][lot]
 	var bounds := city_catalog.bounds[id]
-	var mesh := city_catalog.meshes[id]
+	var mesh := city_catalog.mesh_for(id,_mobile_view)
 	if node.mesh != mesh:
 		node.mesh = mesh
+	if node.get_meta("city_model_id",-1)!=id:
+		node.set_meta("city_model_id",id)
 	var sector := chapter.x
 	# Protected lot envelopes leave room for both jitter and the inside of a
 	# bend. Center the *bounds*, not the asset origin (some lobbies are offset).
 	var width := minf(rng.randf_range(.94,1.08 if sector==B.CITY else 1.10),site.y/bounds.size.x)
 	var depth := rng.randf_range(.94,1.04)
+	if Catalog.is_wave3(id):
+		# Preserve clearance from the second Ocean Drive row, the ferry
+		# staging zone and Brickell's quay/turnarounds even for deep podia.
+		var depth_cap := 39.5 if sector==B.COAST else (43.0 if sector==B.PORT else 45.0)
+		depth = minf(depth,depth_cap/maxf(bounds.size.z,.01))
 	var height := rng.randf_range(.93,1.09) if frontage else rng.randf_range(.87,1.13)
 	var along := site.x
 	if sector == B.CITY:
@@ -623,6 +631,7 @@ func _dress_city(slot: int,index: int,chapter: Vector3i,plan: Dictionary) -> voi
 				node.hide()
 				node.transform = Transform3D.IDENTITY
 				node.mesh = null
+				node.remove_meta("city_model_id")
 				# Keep the stable foundation index per pooled lot. An unused
 				# instance sits below the deck, well outside any surface.
 				if urban:
@@ -864,8 +873,17 @@ func set_night_factor(factor: float) -> void:
 	civic_frontage.set_night_factor(factor)
 
 
+func _switch_wave3_quality(node: MeshInstance3D, enabled: bool) -> void:
+	var id := int(node.get_meta("city_model_id",-1))
+	if Catalog.is_wave3(id):
+		node.mesh = city_catalog.mesh_for(id,enabled)
+
+
 func set_mobile_material(enabled: bool) -> void:
+	var architecture_profile_changed := enabled != _mobile_view
 	super.set_mobile_material(enabled)
+	if architecture_profile_changed and enabled and not city_catalog.meshes.is_empty():
+		city_catalog.prepare_mobile()
 	if is_instance_valid(_road_surface):
 		_road_surface.set_shader_parameter("lean_surface",enabled and low)
 	var compact := enabled and low
@@ -889,7 +907,11 @@ func set_mobile_material(enabled: bool) -> void:
 	# the near field; tall landmarks remain legible down the boulevard.
 	for slot in tower_slots.size():
 		for node: MeshInstance3D in hotel_slots[slot]:
+			if architecture_profile_changed:
+				_switch_wave3_quality(node,enabled)
 			node.visibility_range_end = (370.0 if low else 550.0) if enabled else 900.0
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		for node: MeshInstance3D in tower_slots[slot]:
+			if architecture_profile_changed:
+				_switch_wave3_quality(node,enabled)
 			node.visibility_range_end = (840.0 if low else 1100.0) if enabled else 1850.0

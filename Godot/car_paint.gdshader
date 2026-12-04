@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 uniform bool port_finish = false;
+uniform int career_finish = 0;
 uniform vec4 base_color : source_color = vec4(0.2, 0.24, 0.30, 1.0);
 uniform vec4 pearl_color : source_color = vec4(0.64, 0.74, 0.91, 1.0);
 uniform sampler2D albedo_texture : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -80,5 +81,16 @@ void fragment() {
 	CLEARCOAT = 0.69 - flake * 0.035;
 	CLEARCOAT_ROUGHNESS = (port_finish ? 0.143 : 0.167)
 		+ 0.035 * (1.0 - facing) + (peel - 0.5) * 0.021 * peel_detail;
+	// Career finishes are opt-in. The original four paints render unchanged.
+	if (career_finish == 1) {
+		METALLIC = max(METALLIC,.67);
+		ROUGHNESS *= .83;
+	} else if (career_finish == 2) {
+		float pearl_edge=pow(1.0-facing,2.1);
+		vec3 nacre=vec3(.17,.61,.58);
+		ALBEDO=mix(ALBEDO,nacre*mix(.60,.95,facing),pearl_edge*.48);
+		CLEARCOAT=max(CLEARCOAT,.78);
+		CLEARCOAT_ROUGHNESS*=.85;
+	}
 	AO = mix(0.45, 1.0, dot(texture(ao_texture, uv), ao_channel));
 }

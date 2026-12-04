@@ -85,9 +85,13 @@ func refresh() -> void:
 		item.clear()
 		for level in options.size():
 			var owned: int = setup[part + "_owned"]
-			var cost: int = game.tuning.price(part, level, mastery)
-			item.add_item(options[level] + (" · acquis" if level <= owned else (" · maîtrise" if cost == 0 else " · %d CR" % cost)))
-			item.set_item_disabled(level, level > owned + 1)
+			var cost: int = game.tuning.eligible_price(part,level,code,game.progression)
+			var available: bool = game.tuning.is_available(part,level,code,game.progression)
+			var suffix := " · acquis" if level<=owned else (" · gratuit" if cost==0 else " · %d CR"%cost)
+			if not available:
+				suffix=" · niv. %d requis"%(10 if part=="neon" else 20) if part in ["rims","neon"] and not game.progression.unlocked(part,level,code) else " · palier précédent"
+			item.add_item(options[level]+suffix)
+			item.set_item_disabled(level,not available)
 		item.select(setup[part])
 
 func _choose(level: int, part: String) -> void:

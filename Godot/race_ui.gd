@@ -5,12 +5,12 @@ signal lan_join_requested(address: String, code: String, room_id: String, port: 
 signal lan_leave_requested
 signal lan_start_requested
 
-const INK := Color("#080b11")
-const PANEL := Color("#10131df5")
+const INK := Color("#070c14")
+const PANEL := Color("#0c1521f0")
 const EDGE := Color("#95a8c133")
 const WHITE := Color("#f6f3ed")
 const MUTE := Color("#8d9cae")
-const AMBER := Color("#86f4ef")
+const AMBER := Color("#70f4f3")
 const COOL := Color("#d7e4eb")
 const CAMERA_NAMES := ["Proche", "Capot", "Large", "Cockpit"]
 const SHOWROOM_PANEL := Color("#111722e8")
@@ -76,16 +76,14 @@ var music_button: Button
 var save_status: Label
 var showroom_switch_off: Texture2D
 var showroom_switch_on: Texture2D
-var _glass_material: ShaderMaterial
+var _nav_voice: AudioStreamPlayer
+var _active_page := 0
 
 
 func lobby_card(pad_x := 14, pad_y := 10) -> PanelContainer:
-	var panel := _panel(Color("#111828c9"), Color("#9bacc05c"), 1, 10, pad_x, pad_y)
-	if not OS.has_feature("mobile") and RenderingServer.get_current_rendering_method() == "forward_plus":
-		if _glass_material == null:
-			_glass_material = ShaderMaterial.new()
-			_glass_material.shader = preload("res://assets/lobby/glass.gdshader")
-		panel.material = _glass_material
+	# Smoke tint, specular edge and alpha only. No full-screen blur/readback
+	# on any renderer; the rooftop stays a single real-time viewport.
+	var panel := _panel(Color("#0c1522d9"), Color("#78d4de5c"), 1, 5, pad_x, pad_y)
 	return panel
 
 
@@ -96,6 +94,8 @@ func build(source) -> void:
 	game.layout.name = "Interface"
 	add_child(game.layout)
 	_full(game.layout)
+	_configure_menu_bindings()
+	_prepare_menu_voice()
 	_build_menu()
 	_build_hud()
 	_build_touch()
@@ -185,12 +185,99 @@ func _style_showroom_button(button: Button) -> void:
 
 
 func _show_page(index: int) -> void:
-	for slot in range(pages.size()):
-		pages[slot].visible = slot == index
-		tabs[slot].set_pressed_no_signal(slot == index)
-	preview_name.get_parent().visible = true
-	lobby.refresh()
+	if index<0 or index>=pages.size():
+		return
+	if is_instance_valid(game.lobby_background) and _active_page!=index:
+		game.reset_menu_preview()
+	_active_page=index
+	for slot in pages.size():
+		pages[slot].visible=slot==index
+		tabs[slot].set_pressed_no_signal(slot==index)
+	if is_instance_valid(preview_name):
+		preview_name.get_parent().visible = index!=2
+	if is_instance_valid(game.lobby_background) and game.lobby_background.has_method("focus_page"):
+		game.lobby_background.focus_page(index)
 	lobby.animate_page(index)
+	if game.state=="menu" and not game.using_touch:
+		tabs[index].grab_focus.call_deferred()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_instance_valid(game):
+		return
+	if event.is_action_pressed("ui_cancel"):
+		if game.state=="menu":
+			if is_instance_valid(graphics_menu.overlay) and graphics_menu.overlay.visible:
+				graphics_menu.close()
+			elif is_instance_valid(lan_panel.dialog) and lan_panel.dialog.visible:
+				lan_panel.close()
+			elif is_instance_valid(garage_shop.panel) and garage_shop.panel.visible:
+				garage_shop.panel.hide()
+			elif _active_page!=0:
+				_show_page(0)
+			else:
+				return
+		elif game.state=="paused":
+			if graphics_menu.overlay.visible:
+				graphics_menu.close()
+			elif photo.visible:
+				photo.close()
+			else:
+				game._resume()
+		elif game.state=="finished" and not game._lan_driving:
+			game._show_menu()
+		else:
+			return
+		get_viewport().set_input_as_handled()
+		return
+	if game.state!="menu" or lan_panel.dialog.visible or graphics_menu.overlay.visible or garage_shop.panel.visible:
+		return
+	if event is InputEventJoypadButton and event.pressed and event.button_index in [JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER]:
+		var order := [0,1,3,2]
+		var step := 1 if event.button_index==JOY_BUTTON_RIGHT_SHOULDER else -1
+		_show_page(order[posmod(order.find(_active_page)+step,order.size())])
+		_menu_sound()
+		get_viewport().set_input_as_handled()
+
+func _configure_menu_bindings() -> void:
+	# Default Godot includes D-pad navigation, but not A/B on all defaults.
+	# Preserve any existing binding and register each addition only once.
+	for action: StringName in [&"ui_accept",&"ui_cancel"]:
+		var id := JOY_BUTTON_A if action==&"ui_accept" else JOY_BUTTON_B
+		var existing:=false
+		for e: InputEvent in InputMap.action_get_events(action):
+			if e is InputEventJoypadButton and e.button_index==id:
+				existing=true
+				break
+		if not existing:
+			var pad:=InputEventJoypadButton.new()
+			pad.device=-1
+			pad.button_index=id
+			InputMap.action_add_event(action,pad)
+
+func _prepare_menu_voice() -> void:
+	if DisplayServer.get_name()=="headless":
+		return
+	var wav:=AudioStreamWAV.new()
+	wav.format=AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate=22050
+	var d:=PackedByteArray()
+	d.resize(1720*2)
+	for i in 1720:
+		var t:=float(i)/wav.mix_rate
+		var envelope:=minf(t*800.,1.)*exp(-49.*t)
+		var pulse:=sin(TAU*612.*t)+.24*sin(TAU*930.*t)
+		d.encode_s16(i*2,roundi(pulse*envelope*9600.))
+	wav.data=d
+	_nav_voice=AudioStreamPlayer.new()
+	_nav_voice.name="MenuClick"
+	_nav_voice.bus=&"Nightshift Interface"
+	_nav_voice.stream=wav
+	_nav_voice.volume_db=-18.0
+	add_child(_nav_voice)
+
+func _menu_sound() -> void:
+	if is_instance_valid(_nav_voice) and game.sound_enabled and game.state in ["menu","paused","finished"]:
+		_nav_voice.play()
 
 func _build_hud() -> void:
 	live_hud.build(self)
@@ -340,7 +427,7 @@ func _build_modal() -> void:
 	_full(game.modal)
 	var stage := _control()
 	game.modal.add_child(stage)
-	var panel := _panel(PANEL, EDGE, 1, 8, 28, 24)
+	var panel := _panel(PANEL,Color("#74dce080"),1,5,28,24)
 	stage.add_child(panel)
 	_pin(panel, Control.PRESET_CENTER, Rect2(-250, -205, 500, 410))
 	var stack := _column(11)
@@ -445,20 +532,24 @@ func _button(title: String, action: Callable, size: int, height: int, primary: b
 		button.add_theme_color_override(key, color)
 	button.add_theme_color_override("font_focus_color", INK if primary else WHITE)
 	_bind_button_motion(button)
+	button.pressed.connect(_menu_sound)
 	if action.is_valid():
 		button.pressed.connect(action)
 	return button
 
 
 func _bind_button_motion(button: Button) -> void:
-	# Modulate only: containers keep their layout during rapid mouse navigation.
+	# Visual-only motion; Godot keeps each layout and focus hitbox fixed.
 	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	var transition := {"tween": null}
 	var animate := func(hot: bool) -> void:
 		if transition.tween != null and transition.tween.is_valid():
 			transition.tween.kill()
-		transition.tween = button.create_tween()
-		transition.tween.tween_property(button, "self_modulate", Color(1.09, 1.12, 1.13) if hot and not button.disabled else Color.WHITE, 0.12)
+		button.pivot_offset=button.size*.5
+		transition.tween=button.create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		var on:=hot and not button.disabled
+		transition.tween.tween_property(button,"self_modulate",Color(1.04,1.10,1.12) if on else Color.WHITE,.16)
+		transition.tween.tween_property(button,"scale",Vector2.ONE*(1.015 if on else 1.0),.16)
 	button.mouse_entered.connect(animate.bind(true))
 	button.mouse_exited.connect(animate.bind(false))
 	button.focus_entered.connect(animate.bind(true))

@@ -95,13 +95,17 @@ const IntroCamera = preload("res://rolling_intro_camera.gd")
 const IntroFX = preload("res://rolling_intro_fx.gd")
 const INTRO_SPEED := 100.0 / 3.6  # m/s
 const SAVE_PATH = "user://wangan.cfg"
+const MenuAudioBuses = preload("res://vehicle_audio_buses.gd")
+const MENU_UI_BUS: StringName = &"Nightshift Interface"
 const DISPLAY_FONT = "res://assets/BarlowCondensed-BoldItalic.ttf"
 const LABEL_FONT = "res://assets/BarlowCondensed-SemiBold.ttf"
 const PAINTS = [
 	{"label": "Origine", "color": Color.WHITE},
 	{"label": "Argent", "color": Color("#aebbc9")},
 	{"label": "Graphite", "color": Color("#363944")},
-	{"label": "Cuivre", "color": Color("#a14735")}
+	{"label": "Cuivre", "color": Color("#a14735")},
+	{"label": "Glacier métallisé", "color": Color("#4598c1")},
+	{"label": "Boréal nacré", "color": Color("#6a4fb5")}
 ]
 
 var world
@@ -132,6 +136,10 @@ var _spark_slide := Vector3.ZERO
 var _spark_impulse := 0.0
 var music_track := 0
 var music_player: AudioStreamPlayer
+var audio_mix := {"master":1.0,"music":1.0,"engine":1.0,"effects":1.0}
+var _mix_save: Timer
+var _menu_showcase_idx := -1
+var _menu_preview_active := false
 var _route_rng := RandomNumberGenerator.new()
 var brain_memory: MemorySystem
 var route_brain: RouteBrain
@@ -289,6 +297,10 @@ func _ready() -> void:
 			selected = i
 	camera_preference = clampi(int(record.get_value("settings", "camera", 0)), 0, CAMERA_COUNT - 1)
 	sound_enabled = bool(record.get_value("settings", "sound", true))
+	for channel: String in audio_mix:
+		var value := float(record.get_value("audio_mix",channel,1.0))
+		audio_mix[channel]=clampf(value,0.0,1.0) if is_finite(value) else 1.0
+	_ensure_menu_audio()
 	assists_enabled = bool(record.get_value("settings", "assists", true))
 	arcade_enabled = bool(record.get_value("settings", "arcade", true))
 	pursuit_enabled = bool(record.get_value("settings", "pursuit", true))
@@ -331,6 +343,7 @@ func _ready() -> void:
 	add_child(lobby_background)
 	world.install_night_lighting(lobby_background.camera.environment,
 			lobby_background.get_node("RoseKey"), lobby_background.get_node("VioletRim"))
+	lobby_background.bind_rolling_world(world)
 	if RenderingServer.get_current_rendering_method() == "forward_plus":
 		var banks := CoastalMist.new()
 		world.add_child(banks)
@@ -560,7 +573,8 @@ func _process(dt: float) -> void:
 					nearest = gap
 					lamp_pose = world.tail_pose(car.mesh)
 		world.set_tail_reflections(player, brake_input, lamp_pose)
-	world.update_visuals(station, speed, state == "running", camera_mode == CAMERA_COCKPIT and not looking_back)
+	if state!="menu":
+		world.update_visuals(station, speed, state == "running", camera_mode == CAMERA_COCKPIT and not looking_back)
 	impact = move_toward(impact, 0.0, dt * 1.9)
 	_audio_frame(dt)
 
@@ -652,13 +666,19 @@ func _resolve_barriers() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	# Leave standard GUI focus/accept bindings to Godot while not driving.
+	# In gameplay Space/Enter still cannot activate a hidden focus owner.
+	if state in ["menu","paused","finished"]:
+		return
+	if state == "running" and (event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_START)):
+		get_viewport().set_input_as_handled()
+		_pause()
+		return
 	if state == "intro" and not _intro_skipped and _is_intro_skip(event):
 		get_viewport().set_input_as_handled()
 		_skip_intro()
 		return
 	if event is InputEventKey:
-		if state == "menu" and ui != null and (ui.lan_has_keyboard_focus() or ui.garage_shop.editing_text()):
-			return
 		if event.is_action("high_beams") and not event.echo and is_instance_valid(high_beams):
 			_keyboard_beams = event.pressed and state == "running"
 			_sync_beams()
@@ -731,6 +751,9 @@ func _control(action: String) -> bool:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if is_instance_valid(_mix_save) and not _mix_save.is_stopped():
+			_mix_save.stop()
+			_save_preferences()
 		if progression == null or _settle_progression() == OK:
 			_close_game()
 		elif state == "running" or state == "intro":
@@ -749,13 +772,107 @@ func _pose(object: Node3D, at: float, offset: float, yaw: float = 0.0) -> void:
 
 
 func _garage_select(index: int) -> void:
-	var info: Dictionary = CAR_DATA[index]
-	if progression.owns_car(info.code):
+	if index<0 or index>=CAR_DATA.size() or state!="menu":
+		return
+	if progression.owns_car(str(CAR_DATA[index].code)):
+		request_menu_car(index)
+	else:
+		preview_menu_car(index)
+		ui.lobby.offer_car(index)
+
+func request_menu_car(index: int) -> bool:
+	if state!="menu" or index<0 or index>=CAR_DATA.size() or (is_instance_valid(lan) and lan.is_active()) or not progression.owns_car(str(CAR_DATA[index].code)):
+		return false
+	if index!=selected:
 		_select_car(index)
 	else:
-		car_choices[index].set_pressed_no_signal(false)
-		car_choices[selected].set_pressed_no_signal(true)
-		ui.lobby.offer_car(index)
+		reset_menu_preview()
+	if selected!=index:
+		return false
+	record.set_value("garage","car",index)
+	record.set_value("garage","car_code",str(CAR_DATA[index].code))
+	_save_preferences()
+	return true
+
+func request_menu_paint(index: int) -> bool:
+	if state!="menu" or not is_instance_valid(player_model) or index<0 or index>=PAINTS.size():
+		return false
+	if index>=4 and not progression.unlocked("paint",index):
+		return false
+	var error: Error=progression.purchase("paint",str(CAR_DATA[selected].code),index,0,_write_save)
+	if error!=OK:
+		_show_save_status("Peinture non sauvegardée · "+error_string(error))
+		return false
+	reset_menu_preview()
+	_apply_paint(index)
+	return true
+
+func preview_menu_car(index: int) -> void:
+	if state!="menu" or not is_instance_valid(lobby_background) or index<0 or index>=CAR_DATA.size():
+		return
+	var info: Dictionary=CAR_DATA[index]
+	if _menu_showcase_idx!=index:
+		var scene := _driver_scene(index)
+		if scene==null:
+			return
+		lobby_background.set_vehicle(scene,info)
+		_menu_showcase_idx=index
+	_menu_preview_active=true
+	_style_menu_vehicle(index)
+
+func preview_menu_paint(index: int) -> void:
+	if state!="menu" or not is_instance_valid(lobby_background):
+		return
+	if _menu_showcase_idx<0:
+		preview_menu_car(selected)
+	_menu_preview_active=true
+	_style_menu_vehicle(_menu_showcase_idx,false,clampi(index,0,PAINTS.size()-1))
+
+func preview_menu_reward(kind: String, value: Variant) -> void:
+	if state!="menu" or not is_instance_valid(lobby_background):
+		return
+	match kind:
+		"car":
+			for i in CAR_DATA.size():
+				if str(CAR_DATA[i].code)==str(value):
+					preview_menu_car(i)
+					return
+		"paint":
+			preview_menu_car(selected)
+			preview_menu_paint(int(value))
+		"neon","rim","rims":
+			preview_menu_car(selected)
+			var info: Dictionary=CAR_DATA[selected]
+			var setup := tuning.loadout(str(info.code))
+			setup["rims" if kind in ["rim","rims"] else "neon"]=clampi(int(value),1,2)
+			GarageVisuals.apply(lobby_background.rig,info,setup,mobile_profile)
+		_:
+			reset_menu_preview()
+
+func reset_menu_preview() -> void:
+	if not is_instance_valid(lobby_background) or driver_models.size()!=CAR_DATA.size():
+		return
+	if not _menu_preview_active and _menu_showcase_idx==selected:
+		return
+	var info: Dictionary=CAR_DATA[selected]
+	if _menu_showcase_idx!=selected:
+		var scene := _driver_scene(selected)
+		if scene==null:
+			return
+		lobby_background.set_vehicle(scene,info)
+		_menu_showcase_idx=selected
+	_menu_preview_active=false
+	_style_menu_vehicle(selected)
+
+func _style_menu_vehicle(index: int, keep_accessories := true, override_paint := -1) -> void:
+	if index<0 or index>=CAR_DATA.size() or not is_instance_valid(lobby_background):
+		return
+	var info: Dictionary=CAR_DATA[index]
+	var paint_id := override_paint if override_paint>=0 else clampi(int(record.get_value("paint",info.code,0)),0,PAINTS.size()-1)
+	var color: Color=lobby_background.SHOWROOM_PAINT if paint_id==0 else PAINTS[paint_id].color
+	lobby_background.set_paint(color,str(info.paint),mobile_profile>=0,maxi(0,paint_id-3))
+	if keep_accessories:
+		GarageVisuals.apply(lobby_background.rig,info,tuning.loadout(str(info.code)),mobile_profile)
 
 func _select_car(index: int) -> void:
 	if driver_models.size() != CAR_DATA.size():
@@ -804,8 +921,11 @@ func _select_car(index: int) -> void:
 	_sync_headlight_quality()
 	if lobby_background:
 		lobby_background.set_vehicle(scene, info)
+		_menu_showcase_idx=selected
+		_menu_preview_active=false
 	redline_rpm = dynamics.redline_rpm
-	selection.text = "%s  /  %s\n%s" % [info["title"], info.get("display_code", info["code"]), info["tag"]]
+	if is_instance_valid(selection):
+		selection.text = "%s  /  %s\n%s" % [info["title"], info.get("display_code", info["code"]), info["tag"]]
 	for i in range(car_choices.size()):
 		car_choices[i].set_pressed_no_signal(i == selected)
 	_refresh_record()
@@ -855,9 +975,9 @@ func _apply_paint(index: int) -> void:
 	var color: Variant = PAINTS[index]["color"] if index > 0 else null
 	if index == 0 and CAR_DATA[selected]["code"] == "BNR34":
 		color = Color("#183f93")
-	CarPaint.apply(player_model, material_name, color, mobile_profile >= 0)
-	if lobby_background:
-		lobby_background.set_paint(lobby_background.SHOWROOM_PAINT if index == 0 else color, material_name, mobile_profile >= 0)
+	CarPaint.apply(player_model, material_name, color, mobile_profile >= 0,maxi(index-3,0))
+	if lobby_background and _menu_showcase_idx==selected and not _menu_preview_active:
+		_style_menu_vehicle(selected,false,index)
 	for i in range(paints.size()):
 		paints[i].set_pressed_no_signal(i == index)
 
@@ -871,7 +991,8 @@ func _apply_accessories() -> void:
 	if refit_cockpit:
 		cockpit.set_active(false)
 	GarageVisuals.apply(vehicle_rig, info, setup, mobile_profile)
-	GarageVisuals.apply(lobby_background.rig, info, setup, mobile_profile)
+	if _menu_showcase_idx==selected and not _menu_preview_active:
+		GarageVisuals.apply(lobby_background.rig, info, setup, mobile_profile)
 	for window in cockpit._windows:
 		window.outside = window.mesh.get_active_material(window.surface)
 	if refit_cockpit:
@@ -904,6 +1025,8 @@ func _record_key() -> String:
 
 func toggle_course() -> void:
 	miami_selected = not miami_selected
+	if is_instance_valid(lobby_background):
+		lobby_background.set_rolling_course(miami_selected)
 	record.set_value("settings","miami_selected",miami_selected)
 	_save_preferences()
 	ui.lobby.refresh()
@@ -1003,7 +1126,7 @@ func set_mobile_profile(profile: int) -> void:
 	if is_instance_valid(player_model):
 		_apply_paint(clampi(int(record.get_value("paint", CAR_DATA[selected].code, 0)),0,PAINTS.size()-1))
 	_apply_accessories()
-	if world.endless:
+	if world.endless and state!="menu":
 		_apply_endless_budgets()
 		world.stream_at(station)
 	ui.graphics_menu.refresh()
@@ -1033,7 +1156,6 @@ func _apply_graphics_profile() -> void:
 	_miami_resolution.forget()
 	var options := _active_graphics()
 	RenderQuality.apply_viewport(get_viewport(), options)
-	lobby_background.apply_graphics_profile(options)
 	world.apply_night_profile(options)
 	camera.far = RenderQuality.MOBILE_FAR[mobile_profile] if mobile_profile >= 0 else RenderQuality.RACE_FAR_PC
 	_sync_headlight_quality()
@@ -1046,6 +1168,7 @@ func _apply_graphics_profile() -> void:
 		if mobile_profile < 0:
 			cockpit.set_mirror_environment(world.get_world_3d().environment)
 	world.apply_visual_options(options)
+	lobby_background.apply_graphics_profile(options)
 
 
 func _sync_headlight_quality() -> void:
@@ -1209,15 +1332,17 @@ func _show_menu() -> void:
 	for car in traffic:
 		car.mesh.visible = false
 	_refresh_record()
-	ui.lobby.refresh()
+	reset_menu_preview()
 	ui.post_race.hide()
 	menu.show()
+	ui._show_page(0)
 	hud.hide()
 	touch.hide()
 	modal.hide()
 	_showcase(0.0)
 	world.hide()
 	player.hide()
+	lobby_background.set_rolling_course(miami_selected)
 	lobby_background.set_active(true)
 
 
@@ -1252,6 +1377,8 @@ func _start(with_intro: bool = false) -> void:
 		return
 	if _settle_progression() != OK:
 		return
+	# Release the preview before the playable route allocates its chunks.
+	lobby_background.set_active(false)
 	var florida := lan.miami if _lan_driving else miami_selected
 	var use_brain := endless_selected and not _lan_driving
 	var day_seed: int = lan.route_seed if _lan_driving else 305
@@ -1320,7 +1447,6 @@ func _start(with_intro: bool = false) -> void:
 	if is_instance_valid(engine_audio):
 		engine_audio.reset_run()
 	state = "running"
-	lobby_background.set_active(false)
 	world.show()
 	player.show()
 	camera.make_current()
@@ -2942,6 +3068,7 @@ func _update_hud() -> void:
 func _build_audio() -> void:
 	_intro_whoosh.stream = preload("res://assets/audio/intro_cut.wav")
 	_intro_whoosh.volume_db = -12.0
+	_intro_whoosh.bus=MENU_UI_BUS
 	add_child(_intro_whoosh)
 	if smoke or not capture_path.is_empty() or DisplayServer.get_name() == "headless":
 		return
@@ -2954,7 +3081,47 @@ func _build_audio() -> void:
 	music_player.name = "WanganRadio"
 	music_player.volume_db = -13.0
 	add_child(music_player)
+	_apply_audio_mix()
 	_load_music()
+
+
+func set_audio_mix(kind: String, value: float) -> void:
+	if not audio_mix.has(kind) or not is_finite(value):
+		return
+	audio_mix[kind]=clampf(value,0.0,1.0)
+	record.set_value("audio_mix",kind,audio_mix[kind])
+	_apply_audio_mix()
+	_mix_save.start()
+
+func _ensure_menu_audio() -> void:
+	MenuAudioBuses.ensure()
+	if AudioServer.get_bus_index(MENU_UI_BUS)<0:
+		AudioServer.add_bus()
+		var index:=AudioServer.bus_count-1
+		AudioServer.set_bus_name(index,MENU_UI_BUS)
+		AudioServer.set_bus_send(index,&"Master")
+	_mix_save=Timer.new()
+	_mix_save.one_shot=true
+	_mix_save.wait_time=.65
+	add_child(_mix_save)
+	_mix_save.timeout.connect(_save_preferences)
+	_apply_audio_mix()
+
+func _apply_audio_mix() -> void:
+	_audio_bus_gain(&"Master",float(audio_mix.master))
+	for bus: StringName in [MenuAudioBuses.ENGINE,MenuAudioBuses.POWERTRAIN]:
+		_audio_bus_gain(bus,float(audio_mix.engine))
+	for bus: StringName in [MENU_UI_BUS,MenuAudioBuses.WIND,MenuAudioBuses.TYRES,MenuAudioBuses.PASS_LEFT,MenuAudioBuses.PASS_RIGHT,MenuAudioBuses.PURSUIT,NearMissAudio.LEFT_BUS,NearMissAudio.RIGHT_BUS,NearMissAudio.CONFIRM_BUS]:
+		_audio_bus_gain(bus,float(audio_mix.effects))
+	if is_instance_valid(music_player):
+		music_player.volume_db=-13.0+linear_to_db(maxf(.0001,float(audio_mix.music)))
+
+static func _audio_bus_gain(bus: StringName, gain: float) -> void:
+	var index:=AudioServer.get_bus_index(bus)
+	if index<0:
+		return
+	AudioServer.set_bus_volume_db(index,linear_to_db(maxf(.0001,gain)))
+	AudioServer.set_bus_mute(index,gain<=0.0)
 
 
 func advance_music() -> void:
@@ -2989,9 +3156,10 @@ func _audio_frame(dt: float) -> void:
 	var running := state == "running"
 	var audible := sound_enabled and (running or state == "intro")
 	if is_instance_valid(music_player) and music_player.stream != null:
-		if audible and not music_player.playing:
+		var radio_allowed := sound_enabled and (audible or state=="menu") and float(audio_mix.music)>0.0
+		if radio_allowed and not music_player.playing:
 			music_player.play()
-		elif not audible and music_player.playing:
+		elif not radio_allowed and music_player.playing:
 			music_player.stop()
 	var inside: bool = camera_mode == CAMERA_COCKPIT and cockpit._inside
 	engine_audio.set_tunnel(audible and world.endless and world.miami and _section_name()=="HARBOR TUNNEL")

@@ -11,7 +11,7 @@ const CHANNELS := [
 ]
 
 
-static func apply(model: Node3D, material_name: String, color: Variant = null, mobile := false) -> void:
+static func apply(model: Node3D, material_name: String, color: Variant = null, mobile := false, career_finish := 0) -> void:
 	var finishes := {}
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		var part := node as MeshInstance3D
@@ -22,17 +22,18 @@ static func apply(model: Node3D, material_name: String, color: Variant = null, m
 			if source == null or source.resource_name.replace(".", "_") != material_name:
 				continue
 			if not finishes.has(source):
-				finishes[source] = create(source, source.albedo_color if color == null else color, mobile)
+				finishes[source] = create(source, source.albedo_color if color == null else color, mobile,career_finish)
 			part.set_surface_override_material(index, finishes[source])
 
 
-static func create(source: StandardMaterial3D, color: Color, mobile := false) -> ShaderMaterial:
+static func create(source: StandardMaterial3D, color: Color, mobile := false, career_finish := 0) -> ShaderMaterial:
 	var paint := ShaderMaterial.new()
 	paint.resource_name = source.resource_name
 	paint.shader = preload("res://mobile_car_coat.gdshader") if mobile else COAT
 	if not mobile and RenderingServer.get_current_rendering_method() == "forward_plus":
 		paint.set_shader_parameter("port_finish", true)
 	paint.set_shader_parameter("base_color", color)
+	paint.set_shader_parameter("career_finish",clampi(career_finish,0,2))
 	paint.set_shader_parameter("uv_scale", Vector2(source.uv1_scale.x, source.uv1_scale.y))
 	paint.set_shader_parameter("uv_offset", Vector2(source.uv1_offset.x, source.uv1_offset.y))
 	if source.albedo_texture:

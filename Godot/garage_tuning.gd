@@ -46,6 +46,21 @@ func price(part: String, level: int, mastery: int) -> int:
 		return 0
 	return PARTS[part][2][level]
 
+func is_available(part: String, level: int, code: String, progress) -> bool:
+	if not PARTS.has(part) or level<0 or level>=PARTS[part][1].size():
+		return false
+	var owned:=int(loadout(code).get(part+"_owned",0))
+	if level<=owned:
+		return true
+	if level>owned+1:
+		return false
+	return part not in ["rims","neon"] or progress.unlocked(part,level,code)
+
+func eligible_price(part: String, level: int, code: String, progress) -> int:
+	if level==1 and part in ["rims","neon"] and progress.unlocked(part,level,code):
+		return 0
+	return price(part,level,progress.mastery_points(code))
+
 func equip(code: String, part: String, level: int, progress, save: Callable) -> Error:
 	if not PARTS.has(part) or level < 0 or level >= PARTS[part][1].size():
 		return ERR_INVALID_PARAMETER
@@ -53,7 +68,9 @@ func equip(code: String, part: String, level: int, progress, save: Callable) -> 
 	var owned: int = setup[part + "_owned"]
 	if level > owned + 1:
 		return ERR_UNAVAILABLE
-	var cost := price(part, level, progress.mastery_points(code)) if level > owned else 0
+	if not is_available(part,level,code,progress):
+		return ERR_UNAVAILABLE
+	var cost := eligible_price(part,level,code,progress) if level>owned else 0
 	setup[part] = level
 	setup[part + "_owned"] = maxi(level, owned)
 	return progress.purchase(SECTION, code, setup, cost, save)

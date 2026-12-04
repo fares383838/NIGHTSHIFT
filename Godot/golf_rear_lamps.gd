@@ -5,24 +5,26 @@ const STOCK_OPTICS := [
 	"Golf_SM_Light_B_101_mo_material_1_Light_Map_0",
 	"Golf_SK_Trunk_101_mo_material_1_Light_Map_0",
 ]
-const Geometry = preload("res://golf_lamp_geometry.gd")
+const V3_PACK = preload("res://assets/cars/golf_rear_v3.glb")
+const V3_OPTIC = preload("res://golf_lamp_v3_optic.gdshader")
 const COVER = preload("res://golf_lamp_cover.gdshader")
-const OPTIC = preload("res://golf_lamp_optic.gdshader")
 
 const RED := Color("#ff251c")
-const AMBER := Color("#ff9b13")
+const AMBER := Color("#ff8c00")
+const AMBER_ENERGY := 2.10
 const WHITE := Color("#e2efff")
 const SWEEP_TIME := 0.24
 const FIRST_SEGMENT_PHASE := 0.10
 const LIT_TIME := 0.42
 const FLASH_PERIOD := 0.78
 const PAINT_SPILL_LAYER := 1 << 17
-const PARKING_ENERGY := 2.75
+const PARKING_ENERGY := 2.65
 const BRAKE_ENERGY := 6.8
 
 enum Indicator { OFF, LEFT, RIGHT, HAZARDS }
 
 var _materials := {}
+var _using_v3 := false
 var _spill: Array[OmniLight3D] = []
 var _road_spill: Array[SpotLight3D] = []
 var _pc_spill := false
@@ -47,15 +49,18 @@ func install(model: Node3D, body: Node3D) -> bool:
 	shell_material.shader = COVER
 	_materials = {
 		"cover": shell_material,
-		"housing": _finish(Color("#221b22"), 0.32, 0.25),
-		"trim": _finish(Color("#51434c"), 0.23, 0.68),
+		"housing": _finish(Color("#18131a"), 0.29, 0.44),
+		"trim": _finish(Color("#443941"), 0.25, 0.65),
 		"running": _optic(RED), "dual": _optic(RED), "brake": _optic(RED),
 		"indicator": [_optic(AMBER, true), _optic(AMBER, true)],
 		"fog": _optic(RED), "reverse": _optic(WHITE),
 	}
-	var lamp_root := Geometry.build(model, _materials)
+	var lamp_root := _mount_v3()
 	if lamp_root == null:
 		return false
+	_using_v3 = true
+	shell_material.set_shader_parameter("tuned_v3", true)
+	(_materials.dual as ShaderMaterial).set_shader_parameter("ruby_matrix", true)
 	body.add_child(lamp_root)
 	lamp_root.global_transform = model.global_transform
 	for mesh_name in STOCK_OPTICS:
@@ -107,6 +112,35 @@ func install(model: Node3D, body: Node3D) -> bool:
 	return true
 
 
+## Bind logical lamp materials to immutable fitted scene meshes. Emission state
+## belongs to this vehicle (player, showroom or remote), never to a GLB resource.
+func _mount_v3() -> Node3D:
+	var lamp_root := V3_PACK.instantiate() as Node3D
+	if lamp_root == null:
+		return null
+	lamp_root.name = "OptiquesGolf7V3"
+	var found := [{}, {}]
+	for part: MeshInstance3D in lamp_root.find_children("V3_*", "MeshInstance3D", true, false):
+		var tokens := String(part.name).split("_")
+		if tokens.size() != 4 or tokens[1] not in ["L","R"] or part.mesh == null:
+			continue
+		var side := 0 if tokens[1] == "L" else 1
+		var channel := tokens[3].to_lower()
+		if not _materials.has(channel):
+			continue
+		var material: Material = _materials.indicator[side] if channel == "indicator" else _materials[channel]
+		part.material_override = material
+		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		found[side][channel] = true
+	for side in found:
+		for channel: String in ["housing","trim","running","dual","brake","indicator","reverse","fog"]:
+			if not side.has(channel):
+				push_error("Golf V3: missing optics channel " + channel)
+				lamp_root.free()
+				return null
+	return lamp_root
+
+
 func _split_shell(data: Array, frame: Transform3D) -> Array[ArrayMesh]:
 	var vertices: PackedVector3Array = data[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = data[Mesh.ARRAY_NORMAL]
@@ -139,7 +173,7 @@ func _finish(color: Color, roughness: float, metal: float) -> StandardMaterial3D
 
 func _optic(color: Color, sequential := false) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
-	material.shader = OPTIC
+	material.shader = V3_OPTIC
 	material.set_shader_parameter("tint", color)
 	material.set_shader_parameter("sequential", sequential)
 	return material
@@ -150,6 +184,8 @@ func _energy(group: String, energy: float) -> void:
 
 
 func set_parking(enabled: bool) -> void:
+	if _parking == enabled:
+		return
 	_parking = enabled
 	_apply_red_lights()
 
@@ -220,14 +256,15 @@ func _update_indicator() -> void:
 	for index in range(2):
 		var enabled := active and (_indicator == Indicator.HAZARDS or _indicator == index + 1)
 		var material: ShaderMaterial = _materials["indicator"][index]
-		material.set_shader_parameter("energy", 10.0 if enabled else 0.0)
+		material.set_shader_parameter("energy", AMBER_ENERGY if enabled else 0.0)
 		material.set_shader_parameter("phase", phase if enabled else 0.0)
 
 
 func reset() -> void:
 	_braking = false
 	_reverse = false
-	set_parking(true)
+	_parking = true
+	_apply_red_lights()
 	set_fog(false)
 	_energy("reverse", 0.0)
 	set_indicator(Indicator.OFF)

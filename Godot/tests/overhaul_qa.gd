@@ -50,17 +50,25 @@ func _test_clearance_and_combo() -> void:
 	var gap_rotated := Score.lateral_clearance(Vector2(0.0, 2.75), Vector2(0.0, 2.75), body, body, 0.18, -0.20)
 	assert(gap_rotated > 0.0 and gap_rotated < 0.70, str(gap_rotated))
 	var score := Score.new()
+	score.begin_step(1.0)
 	score.update(1.0, 53.0)
 	assert(is_zero_approx(score.total))
+	score.begin_step(1.0)
 	score.update(1.0, 70.0)
 	assert(score.total > 100.0)
-	score.pending.append(gap)
-	score.update(STEP, 70.0)
+	assert(score.queue_pass(gap, 1, 2.0, 70.0, 1, 200.0))
+	assert(score.streak == 0 and score.close_calls == 0)
+	score.begin_step(0.25)
+	score.update(0.25, 70.0)
 	assert(score.streak == 1 and score.last_clearance_mm == 325)
-	score.pending.append(0.21)
-	score.update(STEP, 72.0)
-	assert(score.streak == 2 and score.multiplier() == 1.7)
+	assert(score.queue_pass(0.21, 1, 2.25, 72.0, 2, 205.0))
+	score.begin_step(0.25)
+	score.update(0.25, 72.0)
+	assert(score.streak == 2 and score.multiplier() > 1.0)
+	assert(score.queue_pass(0.18, 1, 2.5, 72.0, 3, 210.0))
 	score.collision()
+	score.begin_step(0.35)
+	score.update(0.35, 72.0)
 	assert(score.streak == 0 and score.close_calls == 2)
 	print("SCORE_CLEARANCE straight=325mm angled=%.1fmm" % (gap_rotated * 1000.0))
 
@@ -122,14 +130,21 @@ func _test_race() -> void:
 	game._reset_dynamics(80.0)
 	game._project_dynamics()
 	var vehicle := {"at": 719.0, "x": 2.12, "length": 4.3, "width": 1.8, "speed": 31.0,
-			"passed": false, "risk_done": false, "risk_gap": INF}
-	game.station = 723.0
-	vehicle.at = 724.0
-	game._contact(vehicle, 719.0, 2.12, 710.0, 0.0)
-	game.station = 733.0
-	vehicle.at = 727.0
-	game._contact(vehicle, 724.0, 2.12, 723.0, 0.0)
-	game.score.update(STEP, 80.0)
+			"passed": false}
+	game._reset_near_pass(vehicle)
+	game._near_speed_from = 80.0
+	game._near_speed_to = 80.0
+	game._near_tick_dt = STEP
+	for tick in range(20):
+		var old_player := float(game.station)
+		var old_traffic := float(vehicle.at)
+		game.station += 80.0 * STEP
+		vehicle.at += 31.0 * STEP
+		game.score.begin_step(STEP)
+		game._contact(vehicle, old_traffic, 2.12, old_player, 0.0)
+		game.score.update(STEP, 80.0)
+	game.score.begin_step(.25)
+	game.score.update(.25, 80.0)
 	assert(game.passed == 1 and game.score.close_calls == 1 and game.penalty == 0.0, str([game.passed, game.score.close_calls, game.penalty, vehicle]))
 	game._start()
 	assert(game.score.total == 0.0 and game.pursuit.level == 0)

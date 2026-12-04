@@ -193,12 +193,18 @@ func _test_near_miss() -> void:
 	game._project_dynamics()
 	var hits := float(game.penalty)
 	var calls := int(game.score.close_calls)
-	for i in 15:
+	game._near_speed_from = 300.0 / 3.6
+	game._near_speed_to = 300.0 / 3.6
+	game._near_tick_dt = DT
+	for i in 16:
 		var old_at := float(game.station)
 		var old_car_at := float(car.at)
 		game.station += (300.0/3.6) * DT
 		car.at += float(car.speed) * DT
+		game.score.begin_step(DT)
 		game._contact(car, old_car_at, car.x, old_at, game.lateral)
-	game.score.update(DT, 300.0/3.6)
+		game.score.update(DT, 300.0/3.6)
+	game.score.begin_step(.25)
+	game.score.update(.25, 300.0/3.6)
 	assert(game.penalty == hits and game.score.close_calls == calls + 1 and car.motion == Driver.Motion.GUIDED)
 	print("NPC_NEAR_MISS_OK speed=300km/h clearance=",car.risk_gap)

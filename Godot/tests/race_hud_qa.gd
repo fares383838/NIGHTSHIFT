@@ -14,6 +14,7 @@ func _run() -> void:
 	game.set_physics_process(false)
 	game.ui.set_process(false)
 	game._select_car(0)
+	game.arcade_enabled = true
 	game._start()
 	await process_frame
 	_test_readouts(game)
@@ -56,18 +57,61 @@ func _test_readouts(game) -> void:
 
 
 func _test_risk_and_reset(game) -> void:
-	game.score.pending.append(0.098)
-	game.score.update(0.0, game.speed)
+	var hud = game.ui.live_hud
+	var score = game.score
+	game._reset_dynamics(74.5)
+	var original_camera: int = game.camera_mode
+	game.camera_mode = 0
+
+	# A verified pass must wait for the other flank before an award is shown.
+	score.begin_step(.02)
+	assert(score.queue_pass(.098, -1, score.now, game.speed, 10, 200.0))
+	score.update(.02, game.speed)
+	score.update(.19, game.speed)
 	game.ui.refresh_risk()
-	assert(game.ui.event_label.visible and game.ui.event_label.text.contains("98 mm"))
-	assert(game.ui.live_hud._event_title.text == "FRÔLEMENT")
-	assert(game.ui.live_hud._combo.text == "×1.35")
-	game.ui.live_hud.advance(2.1)
-	assert(not game.ui.live_hud._event.visible, "Un ancien frôlement disparaît après sa durée d'affichage.")
+	assert(not hud._risk_toast.visible and score.event_serial == 0)
+	score.update(.02, game.speed)
+	game.ui.refresh_risk()
+	assert(score.last_kind == &"single" and score.close_calls == 1)
+	assert(hud._risk_toast.visible and hud._risk_title.text == "+%s FRÔLEMENT !" % hud._format_score(score.last_award))
+	assert(hud._risk_detail.text.begins_with("ÉCART 98 MM") and hud._combo.text == "COMBO ×1,50")
+	assert(hud._combo_bar.value == 100.0)
+	hud.advance(.33)
+	var original_life: float = hud._risk_life
+	game.ui.refresh_risk()
+	assert(hud._risk_life == original_life, "Un rafraîchissement ne rejoue pas le même événement.")
+	assert(hud._edge_trails.visible)
+	game.camera_mode = game.CAMERA_COCKPIT
+	hud.advance(0.0)
+	assert(not hud._edge_trails.visible)
+	game.camera_mode = 0
+
+	_hold_passes(game, 11, 12)
+	game.ui.refresh_risk()
+	assert(score.last_kind == &"double" and score.close_calls == 3)
+	assert(hud._risk_title.text == "+%s DOUBLE FRÔLEMENT !" % hud._format_score(score.last_award))
+	assert(hud._combo.text == "COMBO ×2")
+	_hold_passes(game, 13)
+	game.ui.refresh_risk()
+	assert(hud._combo.text == "COMBO ×3")
 	game.slalom_count += 1
 	game.ui.refresh_risk()
-	assert(game.ui.live_hud._event.visible)
-	assert(game.ui.live_hud._event_title.text == "SLALOM HAUTE VITESSE")
+	assert(hud._event.visible and hud._risk_toast.visible)
+	assert(hud._event_title.text == "SLALOM HAUTE VITESSE")
+	assert(hud._risk_toast.offset_top >= hud._event.offset_bottom)
+
+	score.collision()
+	game.ui.refresh_risk()
+	assert(hud._risk_title.text == "COMBO CASSÉ" and hud._combo_bar.value == 0.0)
+	hud.advance(2.1)
+	assert(not hud._risk_toast.visible and not hud._edge_trails.visible)
+	score.update(.01, game.speed)
+	_hold_passes(game, 14)
+	game.ui.refresh_risk()
+	score.update(score.COMBO_WINDOW + .02, game.speed)
+	game.ui.refresh_risk()
+	assert(hud._risk_title.text == "COMBO EXPIRÉ" and hud._combo.text == "×1")
+	game.camera_mode = original_camera
 	game.pursuit.level = 3
 	game.pursuit.heat = 76
 	game.pursuit.phase = game.pursuit.Phase.CHASE
@@ -82,9 +126,19 @@ func _test_risk_and_reset(game) -> void:
 	assert(game.ui.alert_label.text.begins_with("ZONE QUITTÉE"))
 	game._start()
 	assert(game.ui.score_label.text == "0" and game.slalom_count == 0)
-	assert(not game.ui.live_hud._event.visible)
-	assert(not game.ui.alert_label.visible and not game.ui.live_hud._wanted.visible)
-	assert(game.ui.live_hud._combo.text == "×1.00")
+	assert(not hud._event.visible and not hud._risk_toast.visible)
+	assert(not game.ui.alert_label.visible and not hud._wanted.visible)
+	assert(hud._combo.text == "×1" and hud._combo_bar.value == 0.0)
+
+
+func _hold_passes(game, first_id: int, second_id: int = -1) -> void:
+	var score = game.score
+	score.begin_step(.02)
+	assert(score.queue_pass(.29, -1, score.now, game.speed, first_id, 300.0))
+	if second_id >= 0:
+		assert(score.queue_pass(.25, 1, score.now, game.speed, second_id, 301.0))
+	score.update(.02, game.speed)
+	score.update(score.PAIR_TIME + .01, game.speed)
 
 
 func _test_mouse_actions(game) -> void:

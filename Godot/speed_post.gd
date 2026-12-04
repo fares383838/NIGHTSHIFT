@@ -9,11 +9,15 @@ var _amount := 0.0
 var _lines: ColorRect
 var _line_material: ShaderMaterial
 var profile := -1
+var _native_mobile := false
+var _render_mobile := false
 
 
 func build(mobile: bool) -> void:
 	name = "Flou périphérique"
 	layer = 0
+	_native_mobile = mobile
+	_render_mobile = mobile
 	_material = ShaderMaterial.new()
 	_material.shader = SCREEN_BLEND
 	_material.set_shader_parameter("mobile", mobile)
@@ -45,11 +49,19 @@ func update_speed(speed: float, running: bool, cockpit: bool) -> void:
 		_line_material.set_shader_parameter("sparse", profile >= 0)
 		_line_material.set_shader_parameter("strength", smoothstep(240.0, 315.0, speed * 3.6)
 			* (0.11 if profile == 0 else (0.18 if profile >= 0 else 0.25)))
-	if not _enabled or not running:
+	# Low never makes a costly GPU screen copy. Its thin speed marks are
+	# independent of blur; on Medium/High the cheaper pass starts much later.
+	if not _enabled or not running or profile==0:
 		_amount = 0.0
 		_screen.hide()
 		return
+	var mobile_view := _native_mobile or profile>=0
+	if _render_mobile!=mobile_view:
+		_render_mobile=mobile_view
+		_material.set_shader_parameter("mobile",mobile_view)
 	var target := SpeedFeel.peripheral_blur(speed)
+	if mobile_view:
+		target*=smoothstep(180.0,245.0,speed*3.6)*.67
 	var response := 10.0 if target > _amount else 7.0
 	_amount = lerpf(_amount, target, 1.0 - exp(-get_process_delta_time() * response))
 	_screen.visible = _amount > 0.014

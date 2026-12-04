@@ -6,6 +6,7 @@ const SPARK_COUNT := 24
 var marks: MultiMesh
 var dust: MultiMesh
 var sparks: MultiMesh
+var _spark_node: MultiMeshInstance3D
 var mark_age := PackedFloat32Array()
 var particles: Array[Dictionary] = []
 var mark_cursor := 0
@@ -13,7 +14,6 @@ var particle_cursor := 0
 var _clock := 0.0
 var _mark_distance := 0.0
 var _dust_delay := 0.0
-var _last_impact := 0.0
 var _rail_delay := 0.0
 var _spark_index := 0
 var random := RandomNumberGenerator.new()
@@ -52,17 +52,13 @@ func _ready() -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
 	dust = _pool(quad, haze, DUST_COUNT)
-	var ember := StandardMaterial3D.new()
-	ember.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ember.albedo_color = Color("#ffc575")
-	ember.vertex_color_use_as_albedo = true
-	ember.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	ember.emission_enabled = true
-	ember.emission = Color("#ff9f43")
-	ember.emission_energy_multiplier = 1.7
+	var ember := ShaderMaterial.new()
+	ember.shader = preload("res://rail_spark.gdshader")
 	var spark_mesh := BoxMesh.new()
-	spark_mesh.size = Vector3(0.013, 0.013, 0.085)
+	spark_mesh.size = Vector3(0.010, 0.010, 0.145)
 	sparks = _pool(spark_mesh, ember, SPARK_COUNT)
+	_spark_node = get_child(get_child_count()-1) as MultiMeshInstance3D
+	_spark_node.name = "TrueRailScrapeSparks"
 	for i in range(DUST_COUNT + SPARK_COUNT):
 		particles.append({"at": Vector3.ZERO, "velocity": Vector3.ZERO, "age": 10.0, "life": 0.7, "scale": 0.15})
 	reset()
@@ -85,9 +81,9 @@ func reset() -> void:
 	particle_cursor = 0
 	_mark_distance = 0.0
 	_dust_delay = 0.0
-	_last_impact = 0.0
 	_rail_delay = 0.0
 	_spark_index = 0
+	_spark_node.hide()
 	mark_age.fill(20.0)
 	for i in range(MARK_COUNT):
 		marks.set_instance_color(i, Color(1, 1, 1, 0))
@@ -96,7 +92,9 @@ func reset() -> void:
 		var pool := dust if i < DUST_COUNT else sparks
 		pool.set_instance_color(i if i < DUST_COUNT else i - DUST_COUNT, Color(1, 1, 1, 0))
 
-func advance(dt: float, car: Node3D, physics, lateral: float, impact: float, rail: bool = false, low: bool = false) -> void:
+func advance(dt: float, car: Node3D, physics, lateral: float, _impact: float, rail: bool = false, low: bool = false,
+		rail_contact := Vector3.ZERO, rail_normal := Vector3.ZERO, rail_sliding := Vector3.ZERO,
+		rail_impulse := 0.0, mobile_visual := false) -> void:
 	_clock += dt
 	var slipping := smoothstep(0.13, 0.32, maxf(physics.front_slip, physics.rear_slip))
 	var shoulder := smoothstep(4.45, 5.3, absf(lateral))
@@ -117,16 +115,21 @@ func advance(dt: float, car: Node3D, physics, lateral: float, impact: float, rai
 		_spawn(index, car.to_global(Vector3(random.randf_range(-0.8, 0.8), 0.13, -1.45)),
 			-car.global_basis.z * 1.4 + Vector3(random.randf_range(-0.3, 0.3), 0.25, 0), 0.65, 0.15 + shoulder * 0.11)
 	_rail_delay = maxf(0.0, _rail_delay - dt)
-	var hit: bool = impact > _last_impact + 0.04 and physics.speed > 4.0
-	var scrape: bool = rail and physics.speed > 10.0 and _rail_delay <= 0.0
-	if hit or scrape:
-		_rail_delay = 0.13 if low else 0.07
-		var count := (8 if low else SPARK_COUNT) if hit else (2 if low else 4)
-		for i in count:
-			_spawn(DUST_COUNT + _spark_index, car.to_global(Vector3(-signf(lateral + 0.01) * 0.91, 0.28, 0.85)),
-				-car.global_basis.z * random.randf_range(1.0, 5.0) + Vector3(random.randf_range(-1.5, 1.5), random.randf_range(0.3, 1.8), 0), random.randf_range(0.18, 0.42), 1.0)
-			_spark_index = (_spark_index + 1) % SPARK_COUNT
-	_last_impact = impact
+	# A fender contact without tangent friction, road slip on open tarmac,
+	# and a cached damage impulse are not a metal-on-rail scrape.
+	var glancing_speed := rail_sliding.length()
+	if rail and _rail_delay <= 0.0 and rail_impulse > .014 and glancing_speed > 7.5 and rail_normal.length_squared() > .5:
+		var strength := smoothstep(.40,10.0,rail_impulse*glancing_speed)
+		var sparse := mobile_visual or low
+		var budget := 2 if sparse else (3 if strength<.40 else 5)
+		_rail_delay = lerpf(.103,.057,strength)*(1.56 if sparse else 1.0)
+		var normal := rail_normal.normalized()
+		for i in budget:
+			var jittered_contact := rail_contact + normal*.032 + Vector3.UP*random.randf_range(-.036,.051)
+			var momentum := rail_sliding*random.randf_range(.15,.43)
+			momentum += normal*random.randf_range(.43,1.92) + Vector3.UP*random.randf_range(.23,1.48)
+			_spawn(DUST_COUNT+_spark_index,jittered_contact,momentum,random.randf_range(.076,.199),lerpf(.58,1.0,strength))
+			_spark_index=(_spark_index+1)%SPARK_COUNT
 	for i in range(MARK_COUNT):
 		if mark_age[i] >= 8.0:
 			continue
@@ -134,6 +137,7 @@ func advance(dt: float, car: Node3D, physics, lateral: float, impact: float, rai
 		var color := marks.get_instance_color(i)
 		color.a = minf(color.a, (1.0 - smoothstep(4.0, 8.0, mark_age[i])) * 0.50)
 		marks.set_instance_color(i, color)
+	var live_spark := false
 	for i in range(particles.size()):
 		var p := particles[i]
 		if float(p.age) >= float(p.life):
@@ -148,9 +152,12 @@ func advance(dt: float, car: Node3D, physics, lateral: float, impact: float, rai
 		var size := float(p.scale) * (1.0 + fraction * 3.0) if is_dust else 1.0
 		var basis := Basis.IDENTITY.scaled(Vector3.ONE * size)
 		if not is_dust and p.velocity.length_squared() > 0.001:
-			basis = Basis.looking_at(p.velocity.normalized(), Vector3.UP)
+			var length_factor := clampf(p.velocity.length()*.041,.50,1.60)
+			basis = Basis.looking_at(p.velocity.normalized(), Vector3.UP).scaled_local(Vector3(.82,.83,length_factor))
+			live_spark = live_spark or fraction<1.0
 		pool.set_instance_transform(index, Transform3D(basis, p.at))
-		pool.set_instance_color(index, Color(0.75, 0.73, 0.67, (1.0 - fraction) * 0.17) if is_dust else Color(1, 0.85, 0.55, 1.0 - fraction))
+		pool.set_instance_color(index, Color(.75,.73,.67,(1.-fraction)*.17) if is_dust else Color(1.,.92,.76,(1.-fraction)*(1.-fraction)*float(p.scale)))
+	_spark_node.visible = live_spark
 
 func _spawn(index: int, point: Vector3, velocity: Vector3, life: float, size: float) -> void:
 	var particle := particles[index]

@@ -1,76 +1,104 @@
 shader_type spatial;
 render_mode specular_disabled;
+#include "res://miami_coastal_surf.gdshaderinc"
 
 uniform float daylight : hint_range(0.0,1.0) = 0.0;
 uniform float twilight : hint_range(0.0,1.0) = 1.0;
 uniform float nightfall : hint_range(0.0,1.0) = 0.0;
 uniform float dawn_mix : hint_range(0.0,1.0) = 0.0;
-uniform vec3 sun_dir = vec3(-0.42,0.104,-0.902);
-uniform vec3 moon_dir = vec3(0.56,0.34,0.755);
+uniform vec3 sun_dir = vec3(-.42,.104,-.902);
+uniform vec3 moon_dir = vec3(.56,.34,.755);
+uniform bool mobile = false;
 
 varying vec3 world_surface;
 
 void vertex() {
+	// Keep the authored -3.8 m plane and exact bank contact. Apparent wave
+	// lobes come from analytic slopes/specular, not displaced road geometry.
 	world_surface = (MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
 }
 
-float light_path(vec3 reflected, vec3 light_dir, float wave, float width, float trail_floor) {
-	// Noticeably directional along the coast, stretched toward the horizon
-	// by wave slope; a nearly overhead light does not cause a horizon streak.
-	float horizontal_norm = inversesqrt(max(.00001,dot(reflected.xz,reflected.xz)*dot(light_dir.xz,light_dir.xz)));
-	float bearing = max(0.0,dot(reflected.xz,light_dir.xz)*horizontal_norm);
-	float elevation = reflected.y-light_dir.y;
-	float stretch = exp(-6.0*abs(elevation));
-	float grazing = 1.0-smoothstep(.25,.94,light_dir.y);
-	float direct = pow(max(dot(reflected,light_dir),0.0),31.0);
-	float streak = pow(bearing,width)*max(stretch,trail_floor*grazing);
-	return direct*.24+streak*(.065+.935*smoothstep(.24,1.26,wave));
+float stripe(vec3 reflected, vec3 light_dir, float wave, float rough, float wind_break) {
+	float bearing = max(0.0,dot(normalize(reflected.xz+vec2(.0001)),normalize(light_dir.xz+vec2(.0001))));
+	float elev_delta = abs(reflected.y-light_dir.y);
+	float shallow = 1.0-smoothstep(.23,.82,light_dir.y);
+	float main_lobe = pow(max(dot(reflected,light_dir),0.0),mix(51.0,29.0,rough));
+	float forward_elongation = max(exp(-5.3*elev_delta),.095*shallow);
+	float long_tail = pow(bearing,29.0)*forward_elongation*shallow;
+	float small_glints = .21+.79*smoothstep(-.2,.96,wave+wind_break*.41);
+	return main_lobe*(.46+.47*small_glints)+long_tail*.78*small_glints;
 }
 
 void fragment() {
 	vec2 sea = world_surface.xz;
-	vec2 chop = vec2(dot(sea,vec2(.38,.61)),dot(sea,vec2(-.61,1.43)));
-	vec2 fade = 1.0-smoothstep(vec2(.38),vec2(2.5),fwidth(chop));
-	float swell = sin(dot(sea,vec2(.21,-.13))+TIME*.54);
-	float shear = sin(dot(sea,vec2(.073,.052))-TIME*.38);
-	vec2 two_waves = sin(chop+vec2(swell+TIME+.59*shear,2.2*swell+TIME*1.32-.46*shear))*fade;
-	float wave = dot(two_waves,vec2(.75,.37))+.27*swell;
-	vec3 normal_tilt = vec3(.047*two_waves.x-.035*two_waves.y,.0,.057*two_waves.x+.059*two_waves.y);
-	vec3 world_normal = normalize(vec3(.0,1.0,.0)+normal_tilt);
-	NORMAL = normalize(NORMAL+(VIEW_MATRIX*vec4(normal_tilt,0.0)).xyz);
+	float swell = atlantic_swell(sea,TIME);
+	float drift = sin(dot(sea,vec2(.071,.064))-TIME*.39);
+	float current = sin(dot(sea,vec2(-.212,.177))+TIME*.43 + swell*.74);
+	float clumps = sin(dot(sea,vec2(.068,-.133))+TIME*.31+1.3*current);
+	vec2 wind = vec2(dot(sea,vec2(.48,.83)),dot(sea,vec2(-.77,1.62)));
+	vec2 pixel = fwidth(wind);
+	vec2 aa = 1.0-smoothstep(vec2(.40),vec2(2.65),pixel);
+	// Wind rows are distorted by curved, crossing patch fronts. Their
+	// changing local amplitude keeps the sunglint from looking like evenly
+	// drawn stripes but does not introduce frame-random noise or crawling.
+	vec2 phase = vec2(1.46*swell+1.32*current+.84*clumps-TIME*1.56,
+		1.90*swell-1.11*current+.88*drift+TIME*1.93);
+	vec2 banks = vec2(.75+.25*clumps,.79+.21*current);
+	vec2 waves = sin(wind+phase)*banks*aa;
+	float fine = 0.0;
+	float sparkle = 0.0;
+#if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
+	if (!mobile) {
+		vec2 texture_wave = vec2(dot(sea,vec2(2.75,3.12)),dot(sea,vec2(-3.92,1.23)));
+		vec2 detail_aa = 1.0-smoothstep(vec2(.48),vec2(2.09),fwidth(texture_wave));
+		vec2 chip = sin(texture_wave+vec2(TIME*3.02, -TIME*2.52)+swell)*detail_aa;
+		fine = dot(chip,vec2(.021,.018));
+		sparkle = dot(chip,vec2(.43,.39));
+	}
+#endif
+	float shape = .65*waves.x+.37*waves.y+.32*swell;
+	vec3 slope = vec3(.048*waves.x-.037*waves.y+.44*fine+.019*swell,0.0,
+		.058*waves.x+.071*waves.y+fine-.014*swell);
+	vec3 normal_w = normalize(vec3(0.0,1.0,0.0)+slope);
+	NORMAL = normalize(NORMAL+(VIEW_MATRIX*vec4(slope,0.0)).xyz);
 
-	vec3 look = normalize(CAMERA_POSITION_WORLD-world_surface);
-	vec3 reflected = reflect(-look,world_normal);
+	vec3 view = normalize(CAMERA_POSITION_WORLD-world_surface);
+	vec3 mirrored = reflect(-view,normal_w);
 	vec3 sun = normalize(sun_dir);
 	vec3 moon = normalize(moon_dir);
 	float day = clamp(daylight,0.0,1.0);
 	float night = clamp(nightfall,0.0,1.0);
 	float dawn = clamp(dawn_mix,0.0,1.0);
-	float tau = clamp(twilight,0.0,1.0);
-	float fresnel = pow(1.0-clamp(dot(look,world_normal),0.0,1.0),3.0);
-	float crest = clamp(.5+.24*wave,0.0,1.0);
-	vec3 daylight_sea = mix(vec3(.021,.196,.275),vec3(.030,.31,.369),crest);
-	vec3 sunset_sea = mix(vec3(.045,.155,.22),vec3(.21,.15,.26),crest);
-	vec3 dawn_sea = mix(vec3(.052,.126,.22),vec3(.151,.187,.30),crest);
-	vec3 night_sea = mix(vec3(.028,.073,.15),vec3(.056,.136,.247),crest);
-	vec3 dusk_sea = mix(sunset_sea,dawn_sea,dawn)*mix(vec3(.76,.88,1.0),vec3(1.0),tau);
-	ALBEDO = mix(mix(dusk_sea,daylight_sea,day),night_sea,night);
+	float dusk = clamp(twilight,0.0,1.0);
+	float facing = clamp(dot(view,normal_w),0.0,1.0);
+	float fresnel = .035+.965*pow(1.0-facing,4.2);
+	float tops = clamp(.53+.33*shape,0.0,1.0);
+	vec3 atlantic = mix(vec3(.018,.138,.176),vec3(.039,.30,.331),tops);
+	vec3 shore_glass = mix(vec3(.031,.109,.147),vec3(.093,.195,.214),tops);
+	vec3 dawn_glass = mix(vec3(.036,.097,.160),vec3(.103,.187,.246),tops);
+	vec3 deep = mix(vec3(.014,.042,.078),vec3(.034,.091,.143),tops);
+	vec3 water_pigment = mix(mix(mix(shore_glass,dawn_glass,dawn),atlantic,day),deep,night);
+	ALBEDO = water_pigment*mix(1.0,.44,fresnel);
+	ROUGHNESS = mix(.29,.42,night);
+	METALLIC = .17*(1.0-day)*(1.0-night)*(1.0-dawn)*dusk;
+	SPECULAR = .29;
 
-	float sun_boost = (1.0-night)*smoothstep(-.065,.07,sun.y);
-	float solar_path = light_path(reflected,sun,wave,mix(26.0,37.0,day),.13);
+	float toward = max(dot(mirrored,sun),0.0);
+	float warmth = pow(toward,5.5);
+	float zenith = smoothstep(.03,.76,clamp(mirrored.y,0.0,1.0));
+	vec3 sky_reflect = mix(mix(vec3(.27,.151,.239)+vec3(.38,.158,.054)*warmth,vec3(.071,.113,.211),zenith),
+		mix(vec3(.43,.60,.67),vec3(.061,.244,.444),zenith),day);
+	sky_reflect = mix(sky_reflect,mix(vec3(.062,.105,.173),vec3(.034,.073,.132),zenith),night);
+	float sun_boost = (1.0-night)*smoothstep(-.064,.07,sun.y);
+	float solar_path = stripe(mirrored,sun,shape,mix(.52,.37,day),sparkle);
 	float lunar_path = 0.0;
-	if (night>.095) {
-		lunar_path = light_path(reflected,moon,wave,36.0,.12)*smoothstep(.09,.83,night)*smoothstep(-.034,.10,moon.y);
+	if (night>.07) {
+		lunar_path = stripe(mirrored,moon,shape,.58,sparkle)*smoothstep(.10,.91,night)*smoothstep(-.03,.10,moon.y);
 	}
-	vec3 solar = mix(mix(vec3(.66,.244,.118),vec3(.75,.355,.27),dawn),vec3(.94,.83,.57),day)*solar_path*sun_boost;
-	vec3 lunar = vec3(.26,.46,.68)*lunar_path;
-	// Tiny sky-tinted fallback sheen also works without SSR or probe support.
-	vec3 horizon_ink = mix(mix(vec3(.034,.024,.052),vec3(.032,.077,.102),day),vec3(.048,.104,.192),night);
-	EMISSION = horizon_ink*(.38+.62*fresnel)+solar+lunar;
-	// The static sky probe is authored for sunset. Use analytic reflections
-	// at the other phases so the retained probe cannot dye midday sea red.
-	float dusk_probe = (1.0-day)*(1.0-night)*(1.0-dawn)*tau;
-	METALLIC = .27*dusk_probe;
-	ROUGHNESS = mix(.35,.29,night);
-	SPECULAR = .34*dusk_probe;
+	vec3 sunlight = mix(mix(vec3(.95,.428,.121),vec3(.79,.378,.235),dawn),vec3(.86,.78,.58),day);
+	vec3 moonlight = vec3(.228,.379,.568);
+	float reflection_amount = .085+.48*fresnel;
+	float crest = smoothstep(.71,1.20,shape+.12*sparkle) * .082 * (1.0-night*.64);
+	EMISSION = reflection_amount*sky_reflect+sunlight*solar_path*sun_boost+moonlight*lunar_path;
+	EMISSION += crest*mix(vec3(.13,.21,.23),vec3(.08,.118,.17),night);
 }

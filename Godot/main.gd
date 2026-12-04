@@ -124,6 +124,12 @@ var rival := RivalDuel.new()
 var rival_kit: Node3D
 var arcade_feel: ArcadeFeel
 var rail_scrape := false
+# Presentation only: the solver remains authoritative. Updating these values
+# must not consume RNG or modify velocity, scoring or contact resolution.
+var _spark_point := Vector3.ZERO
+var _spark_normal := Vector3.ZERO
+var _spark_slide := Vector3.ZERO
+var _spark_impulse := 0.0
 var music_track := 0
 var music_player: AudioStreamPlayer
 var _route_rng := RandomNumberGenerator.new()
@@ -131,6 +137,7 @@ var brain_memory: MemorySystem
 var route_brain: RouteBrain
 var difficulty_brain: DifficultyBrain
 var performance_manager := PerformanceManager.new()
+var _miami_resolution := preload("res://miami_adaptive_resolution.gd").new()
 var _lan_driving := false
 var server_browser: ServerBrowser
 var _closing_game := false
@@ -175,6 +182,7 @@ var arcade_enabled := true
 var pursuit_enabled := true
 var _run_crashed := false
 var driving_effects: Node3D
+var _miami_lens: MultiMeshInstance3D
 var camera_roll := 0.0
 var speed_feel := SpeedFeel.new()
 var _camera_anchor := Vector3.ZERO
@@ -331,6 +339,7 @@ func _ready() -> void:
 	_apply_graphics_profile()
 	get_window().size_changed.connect(func() -> void:
 		RenderQuality.apply_viewport(get_viewport(), _active_graphics())
+		_miami_resolution.forget()
 	)
 	_make_contact_shadow()
 	player.name = "Player"
@@ -363,6 +372,9 @@ func _ready() -> void:
 	_build_pursuit()
 	driving_effects = preload("res://driving_effects.gd").new()
 	add_child(driving_effects)
+	if not RenderQuality.is_mobile_profile() and DisplayServer.get_name()!="headless":
+		_miami_lens=preload("res://miami_lens_streaks.gd").new()
+		add_child(_miami_lens)
 	_build_audio()
 	_select_car(selected)
 	_build_lan()
@@ -391,6 +403,7 @@ func _physics_process(dt: float) -> void:
 	var previous_lateral := lateral
 	_run_crashed = false
 	rail_scrape = false
+	_spark_impulse = 0.0
 	var previous_gear := gear
 	var previous_rpm := engine_rpm
 	steer_input = float(_control("right")) - float(_control("left"))
@@ -461,8 +474,10 @@ func _physics_process(dt: float) -> void:
 		if not vehicle_rig._golf_rear_lamps:
 			_indicator_clock = fposmod(_indicator_clock + dt, GolfRearLamps.FLASH_PERIOD)
 		_update_player_signals()
-	driving_effects.advance(dt, player, dynamics, lateral, impact, rail_scrape, mobile_profile == 0)
-	arcade_feel.advance(dt, previous_gear, gear, previous_rpm / maxf(redline_rpm, 1.0), gas_input, mobile_profile == 0)
+	driving_effects.advance(dt, player, dynamics, lateral, impact, rail_scrape, mobile_profile == 0,
+		_spark_point,_spark_normal,_spark_slide,_spark_impulse,mobile_profile>=0)
+	arcade_feel.advance(dt, previous_gear, gear, previous_rpm / maxf(redline_rpm, 1.0), gas_input,
+		mobile_profile == 0,float(dynamics.boost))
 	_update_hud()
 	if _lan_driving:
 		lan.station = world.station_origin + station
@@ -522,10 +537,23 @@ func _process(dt: float) -> void:
 	if world.endless and state == "running" and DisplayServer.get_name() != "headless":
 		performance_manager.observe_frame(dt, world.segment_pool.active_segments,
 			world.segment_pool.active_lamps, traffic_ai.live_count if traffic_enabled else 0)
-	if mobile_profile >= 0 and state in ["intro","running","finished"]:
+	if DisplayServer.get_name() != "headless":
+		if state=="running" and world.miami and world.endless:
+			_miami_resolution.observe(get_viewport(),dt,mobile_profile)
+		elif state in ["menu","finished"]:
+			_miami_resolution.observe(get_viewport(),dt,-1)
+	if is_instance_valid(_miami_lens):
+		var info: Dictionary=CAR_DATA[selected]
+		_miami_lens.aim(camera,high_beams,player,float(info.length),float(info.width),
+			maxf(0.0,_day_last_serial_power),is_instance_valid(high_beams) and high_beams.enabled,brake_input,
+			mobile_profile<0 and world.miami and state in ["intro","running"] and int(graphics_options.get("high_end",0))>0)
+	var layer_tail := mobile_profile >= 0
+	if not layer_tail:
+		layer_tail = world.wants_miami_vehicle_reflections()
+	if layer_tail and state in ["intro","running","finished"]:
 		var nearest := 85.0
 		var lamp_pose := Vector4.ZERO
-		if mobile_profile > 0:
+		if mobile_profile != 0:
 			for car: Dictionary in traffic:
 				var gap := float(car.at) - station
 				if gap > 0.0 and gap < nearest and car.mesh.visible:
@@ -607,6 +635,14 @@ func _resolve_barriers() -> void:
 			var sliding: float = dynamics.patch_velocity(contact).dot(road_forward)
 			var friction := clampf(-sliding / dynamics.effective_inverse_mass(contact, road_forward), -impulse * 0.28, impulse * 0.28)
 			dynamics.apply_impulse(road_forward * friction, contact)
+			var friction_delta := absf(friction) / maxf(1.0,float(dynamics.profile["mass"]))
+			if friction_delta > _spark_impulse:
+				_spark_impulse = friction_delta
+				var at_contact: Vector2 = dynamics.position + contact
+				var road_y: float = world.point_at(station).y
+				_spark_point = Vector3(at_contact.x,road_y+.24,at_contact.y)
+				_spark_normal = Vector3(normal.x,0.0,normal.y)
+				_spark_slide = Vector3(road_forward.x,0.0,road_forward.y)*sliding
 			impact = maxf(impact, minf(0.75, impulse / float(dynamics.profile["mass"]) * 0.1))
 			if approaching < -4.8 and not world.endless:
 				_run_crashed = true
@@ -737,6 +773,7 @@ func _select_car(index: int) -> void:
 	var info: Dictionary = CAR_DATA[selected]
 	_configure_dynamics()
 	vehicle_rig = VehicleVisuals.new(player_model, info)
+	vehicle_rig.enable_brake_heat(str(info.code),mobile_profile>=0)
 	arcade_feel = ArcadeFeel.new()
 	vehicle_rig._body.add_child(arcade_feel)
 	arcade_feel.position = -VehicleVisuals.BODY_PIVOT
@@ -993,12 +1030,15 @@ func set_touch_settings(simulate: bool, size_factor: float, opacity: float) -> v
 
 
 func _apply_graphics_profile() -> void:
+	_miami_resolution.forget()
 	var options := _active_graphics()
 	RenderQuality.apply_viewport(get_viewport(), options)
 	lobby_background.apply_graphics_profile(options)
 	world.apply_night_profile(options)
 	camera.far = RenderQuality.MOBILE_FAR[mobile_profile] if mobile_profile >= 0 else RenderQuality.RACE_FAR_PC
 	_sync_headlight_quality()
+	if vehicle_rig:
+		vehicle_rig.set_brake_heat_mobile(mobile_profile>=0)
 	if player.has_node("WheelFill"):
 		player.get_node("WheelFill").visible = mobile_profile < 0
 	if cockpit:

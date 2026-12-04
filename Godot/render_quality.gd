@@ -86,7 +86,7 @@ static func mobile_options(profile: int, pc_options: Dictionary) -> Dictionary:
 		return pc_options
 	return {"mobile_profile": profile, "scale": profile + 1, "shadows": 0,
 		"aa": [0, 0, 1][profile], "glow": int(profile > 0), "fog": 1, "motion_blur": 0,
-		"high_end": 0, "fps": int(profile == 2), "vsync": 1, "fullscreen": pc_options["fullscreen"]}
+		"high_end": 0, "fps": 1, "vsync": 1, "fullscreen": pc_options["fullscreen"]}
 
 
 static func apply_viewport(viewport: Viewport, options: Dictionary) -> void:

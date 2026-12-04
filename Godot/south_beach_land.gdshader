@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://miami_coastal_surf.gdshaderinc"
 // Legacy quay/paving bands are retained exactly around Ocean Drive. Only the
 // seaward sand becomes the approved dry shelf and gentle tidal transition.
 uniform sampler2D grains : repeat_enable, filter_linear_mipmap;
@@ -6,8 +7,13 @@ uniform float water_level = -3.8;
 uniform float chapter_start = 0.0;
 uniform float chapter_length = 1.0;
 varying float elevation;
+varying vec2 exposed_beach;
 
-void vertex() { elevation = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y; }
+void vertex() {
+	vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	elevation = world.y;
+	exposed_beach = world.xz;
+}
 
 void fragment() {
 	float x = UV.x;
@@ -47,16 +53,26 @@ void fragment() {
 		float salt = texture(grains,s*vec2(.37,.31)).r;
 		float fine = texture(grains,s*vec2(5.3,4.7)).r;
 		float ripples = sin(x*2.7+.85*sin(at*.37)+salt*2.2);
-		float mist = smoothstep(.24,1.50,elevation-water_level);
-		float swash = elevation-water_level-.10-.075*sin(at*.25+TIME*.65)-.055*sin(at*.63-TIME*.48);
-		float foam = (1.-smoothstep(.024,.102,abs(swash)))*smoothstep(.24,.56,salt);
-		vec3 wet = vec3(.37,.27,.20);
-		vec3 tone = mix(wet,dry,mist);
+		float tide_height = elevation-water_level;
+		float swash = tide_height-atlantic_swash_level(exposed_beach,TIME);
+		// Follow the true warped sand elevation. The whole Atlantic plane
+		// occludes these streaks below its normal datum: no opaque water
+		// decal, no flat stripe projected across a foundation or boardwalk.
+		float lip_aa = min(fwidth(swash)*.68,.083);
+		float bright_arc = 1.0-smoothstep(.018,.073+lip_aa,abs(swash));
+		float second_line = 1.0-smoothstep(.020,.090+lip_aa,abs(swash+.122+.054*salt));
+		float bubbles = smoothstep(.29,.62,salt*.66+fine*.34);
+		float foam = clamp(bright_arc*(.38+.62*bubbles)+second_line*bubbles*.32,0.0,1.0);
+		float soaked = 1.0-smoothstep(.05,.46,swash);
+		float beach_dry = smoothstep(.31,1.48,tide_height);
+		vec3 slightly_damp = vec3(.49,.365,.255);
+		vec3 wet = vec3(.265,.227,.184);
+		vec3 tone = mix(mix(slightly_damp,dry,beach_dry),wet,.71*soaked);
 		float footprint = clamp(fwidth(x),0.,1.);
 		tone *= .91+.14*salt+(.075*fine+.018*ripples)*(1.-footprint);
-		vec3 beach = mix(tone,vec3(.86,.74,.62),foam*.85);
+		vec3 beach = mix(tone,mix(vec3(.64,.74,.73),vec3(.89,.855,.758),bubbles),foam*.88);
 		ALBEDO = mix(ALBEDO,beach,mix_to_beach);
-		ROUGHNESS = mix(ROUGHNESS,mix(.36,.88,mist),mix_to_beach);
-		SPECULAR = mix(.5,mix(.39,.21,mist),mix_to_beach);
+		ROUGHNESS = mix(ROUGHNESS,mix(.86,.35,soaked),mix_to_beach);
+		SPECULAR = mix(.5,mix(.21,.42,soaked),mix_to_beach);
 	}
 }

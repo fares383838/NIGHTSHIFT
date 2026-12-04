@@ -38,6 +38,14 @@ const Miami = preload("res://miami_coast.gd")
 var miami := false
 const Voyage = preload("res://miami_voyage.gd")
 const BrickellContact = preload("res://miami_brickell_contact.gd")
+const MiamiCinematic = preload("res://miami_cinematic_profile.gd")
+const MIAMI_PROBE_COOLDOWN_MS := 15000
+var _miami_native_fx := false
+var _miami_gpu_budget := false
+var _miami_probe: ReflectionProbe
+var _miami_probe_chapter := -2147483648
+var _miami_probe_at := -INF
+var _miami_probe_last_ms := -MIAMI_PROBE_COOLDOWN_MS
 const BRICKELL_NO_CELL := -2147483648
 var _brickell_contact := BrickellContact.new()
 var _brickell_at := 0.0
@@ -72,6 +80,10 @@ func select_route(infinite: bool, session_seed: int = 0, director: Callable = Ca
 	_brickell_visual_cell = BRICKELL_NO_CELL
 	_brickell_weight = 0.0
 	_brickell_contact.reset()
+	_miami_probe_chapter = -2147483648
+	_miami_probe_at = -INF
+	if is_instance_valid(_miami_probe):
+		_miami_probe.hide()
 	_stream_limit = 0.0
 	_pc_capture_cells.fill(-1)
 	_previous_ambiance_sample = -1
@@ -155,6 +167,7 @@ var _wet_fixed: ShaderMaterial
 var _wet_infinite: ShaderMaterial
 var _fixed_deck: MeshInstance3D
 var _night_rim: DirectionalLight3D
+var _rim_fog_base := 1.0
 var _pc_probes: Array[ReflectionProbe] = []
 var _pc_capture_cells := PackedInt64Array([-1,-1])
 var _pc_ultra := false
@@ -191,6 +204,7 @@ var _street_shadow_cell := -1
 var _day_active := false
 var _day_state: Dictionary = {}
 var _day_sky: Sky
+var _legacy_day_sky: Sky
 var _day_water: ShaderMaterial
 var _day_lamp_power := -1.0
 var _day_glow_base := 0.18
@@ -330,10 +344,18 @@ func harbour_halo(center: Vector3, radius: float, tint: Color, safety := false) 
 		_halo_tiles[tile] = _surface()
 	preload("res://mobile_halos.gd").append(_halo_tiles[tile], center, radius, tint, safety)
 
+func wants_miami_vehicle_reflections() -> bool:
+	return miami and endless and not _miami_native_fx and is_instance_valid(_miami_voyage)
+
 func set_tail_reflections(hero: Node3D, braking: bool, traffic_pose: Vector4) -> void:
+	var power := clampf(_day_lamp_power,0.0,1.0) if _day_active else 1.0
+	if miami and endless:
+		if wants_miami_vehicle_reflections() and _miami_voyage.has_method("set_road_vehicle_reflections"):
+			_miami_voyage.call("set_road_vehicle_reflections",tail_pose(hero),
+				traffic_pose if power > .01 else Vector4.ZERO, 2.0 if braking else .70*power)
+		return
 	var mat := _wet_infinite if endless else _wet_fixed
 	mat.set_shader_parameter("rear_pose", tail_pose(hero))
-	var power := clampf(_day_lamp_power,0.0,1.0) if _day_active else 1.0
 	mat.set_shader_parameter("brake_gain", 2.35 if braking else 0.82*power)
 	mat.set_shader_parameter("traffic_pose", traffic_pose if power > .01 else Vector4.ZERO)
 
@@ -375,7 +397,11 @@ func apply_visual_options(options: Dictionary) -> void:
 
 func update_visuals(station: float, speed: float, running: bool, cockpit: bool) -> void:
 	if _pc_ultra and is_visible_in_tree():
-		_position_pc_probes(station)
+		if miami and endless:
+			if _miami_native_fx:
+				_position_miami_probe(station_origin + station)
+		else:
+			_position_pc_probes(station)
 		if endless:
 			segment_pool.update_near_lighting(station_origin + station)
 	if not _day_active and endless and _night_environment:
@@ -409,6 +435,49 @@ func _position_pc_probes(station: float) -> void:
 		var probe := _pc_probes[slot]
 		probe.position = point_at(local_at, 6.7) + Vector3.UP * 3.4
 		_pc_capture_cells[slot] = index
+
+func _position_miami_probe(at: float) -> void:
+	# A stationary ambient capture supplements native SSR off-camera. At most
+	# one fixed anchor per nearby chapter, throttled even when seeking/rejoining.
+	# Remaining road and the sea use the stable reflected sky/analytic surface.
+	if is_instance_valid(_miami_probe) and absf(at-_miami_probe_at)>465.0:
+		_miami_probe.hide()
+	var chapter := _miami_voyage.itinerary.chapter(floori(at/Route.LENGTH))
+	if chapter.x not in [Voyage.B.COAST,Voyage.B.CITY]:
+		return
+	var now := Time.get_ticks_msec()
+	if chapter.y == _miami_probe_chapter:
+		# A seek/backtrack can revisit the same anchor. Reuse its transform;
+		# throttle any reactivation too, in case the atlas evicted our cube.
+		if is_instance_valid(_miami_probe) and not _miami_probe.visible and absf(at-_miami_probe_at)<=315.0 \
+			and now-_miami_probe_last_ms>=MIAMI_PROBE_COOLDOWN_MS:
+			_miami_probe_last_ms = now
+			_miami_probe.show()
+		return
+	var anchor := (chapter.y+maxf(.5,chapter.z*.26))*Route.LENGTH
+	if at < anchor-315.0 or at > anchor+115.0 or now-_miami_probe_last_ms<MIAMI_PROBE_COOLDOWN_MS:
+		return
+	if not is_instance_valid(_miami_probe):
+		_miami_probe = ReflectionProbe.new()
+		_miami_probe.name = "MiamiDistrictReflection"
+		_miami_probe.size = Vector3(205,74,290)
+		_miami_probe.max_distance = 195.0
+		_miami_probe.intensity = .19
+		_miami_probe.blend_distance = 16.0
+		_miami_probe.enable_shadows = false
+		_miami_probe.box_projection = true
+		_miami_probe.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+		_miami_probe.mesh_lod_threshold = 3.0
+		_miami_probe.cull_mask = 0xfffff ^ Miami.SEA_LAYER
+		_miami_probe.reflection_mask = 0xfffff ^ Miami.SEA_LAYER
+		_miami_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+		_miami_probe.hide()
+		add_child(_miami_probe)
+	_miami_probe_at = anchor
+	_miami_probe_chapter = chapter.y
+	_miami_probe_last_ms = now
+	_miami_probe.position = point_at(anchor-station_origin,18.0)+Vector3.UP*17.0
+	_miami_probe.show()
 
 const SECTOR_BRIGHTNESS := [1.0,.96,.57,.89,.49]
 const SECTOR_FOG := [Color("#d9a4bd"),Color("#bea7cf"),Color("#738099"),Color("#ceabc4"),Color("#85759d")]
@@ -465,6 +534,7 @@ func install_night_lighting(environment: Environment, key: DirectionalLight3D, r
 	_night_key.light_color = Color("#f3daef")
 	_night_key.light_specular = 0.28
 	_night_rim = rim.duplicate(0) as DirectionalLight3D
+	_rim_fog_base = _night_rim.light_volumetric_fog_energy
 	_night_rim.name = rim.name
 	_night_rim.light_color = Color("#9cb7f3")
 	_night_rim.light_specular = 0.32
@@ -489,10 +559,11 @@ func install_night_lighting(environment: Environment, key: DirectionalLight3D, r
 
 func apply_night_profile(options: Dictionary) -> void:
 	_profile_options = options
-	var mobile := int(options.get("mobile_profile",-1)) >= 0
+	var mobile := int(options.get("mobile_profile",-1)) >= 0 or _mobile
+	var is_miami_endless := miami and endless
 	_night_environment.environment.sky = _harbour_sky if mobile else _pc_sky
 	_pc_ultra = not mobile and not _mobile and RenderingServer.get_current_rendering_method() == "forward_plus" and options["high_end"] == 2
-	if _pc_ultra and _pc_probes.is_empty():
+	if _pc_ultra and not is_miami_endless and _pc_probes.is_empty():
 		for index in 2:
 			var probe := ReflectionProbe.new()
 			probe.name = "PortReflection%d" % index
@@ -503,7 +574,7 @@ func apply_night_profile(options: Dictionary) -> void:
 			add_child(probe)
 			_pc_probes.append(probe)
 	for probe in _pc_probes:
-		probe.visible = _pc_ultra
+		probe.visible = _pc_ultra and not is_miami_endless
 		probe.intensity = 0.30 if miami else 0.46
 		# The ocean reflects the open sky across its whole surface.
 		probe.reflection_mask = (0xfffff ^ Miami.SEA_LAYER) if miami else 0xfffff
@@ -513,21 +584,24 @@ func apply_night_profile(options: Dictionary) -> void:
 	_night_key.light_specular = 0.30 if mobile else 0.11
 	_night_key.light_energy = 0.76 if mobile else 0.27
 	_night_rim.light_energy = 0.56 if mobile else 0.21
+	_night_rim.light_volumetric_fog_energy = _rim_fog_base
 	preload("res://render_quality.gd").apply(_night_environment.environment, _night_key, options)
 	if miami:
 		var env := _night_environment.environment
 		if not _miami_sky:
 			_miami_sky = Sky.new()
 			var sky_mat := ShaderMaterial.new()
-			sky_mat.shader = preload("res://miami_sky.gdshader")
+			sky_mat.shader = preload("res://nightshift_global_sky_legacy.gdshader")
 			sky_mat.set_shader_parameter("wisps",preload("res://assets/environment/miami/sunset_clouds.png"))
 			_miami_sky.sky_material = sky_mat
 		if endless and not _voyage_sky:
 			_voyage_sky = _miami_sky.duplicate()
-			_voyage_sky.sky_material = _miami_sky.sky_material.duplicate()
+			_voyage_sky.sky_material = _route_sky_material(preload("res://miami_sky.gdshader"),false)
 			_voyage_sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		_sky_step=-1
 		env.sky = _voyage_sky if endless else _miami_sky
+		if endless:
+			(_voyage_sky.sky_material as ShaderMaterial).set_shader_parameter("mobile",mobile)
 		env.background_mode = Environment.BG_SKY
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
@@ -552,6 +626,22 @@ func apply_night_profile(options: Dictionary) -> void:
 		_night_rim.visible = false
 		_miami_pool.low = int(options.get("mobile_profile",-1)) == 0
 		_miami_pool.set_mobile_material(mobile)
+	_miami_native_fx = false
+	if is_miami_endless:
+		_miami_native_fx = MiamiCinematic.apply_environment(_night_environment.environment,options,
+			RenderingServer.get_current_rendering_method(),mobile)
+		if is_instance_valid(_miami_voyage):
+			if _miami_voyage.has_method("set_road_native_reflections"):
+				_miami_voyage.call("set_road_native_reflections",_miami_native_fx)
+			if _miami_native_fx and _miami_voyage.has_method("set_road_vehicle_reflections"):
+				# Restore a clean material if a saved/mobile profile was switched mid-drive.
+				_miami_voyage.call("set_road_vehicle_reflections",Vector4.ZERO,Vector4.ZERO,0.0)
+	if _miami_gpu_budget != _miami_native_fx:
+		_miami_gpu_budget = _miami_native_fx
+		MiamiCinematic.budgets(_miami_gpu_budget)
+	if not _miami_native_fx and is_instance_valid(_miami_probe):
+		_miami_probe.hide()
+		_miami_probe_chapter = -2147483648
 	_baseline_ambient = _night_environment.environment.ambient_light_energy
 	_baseline_fog = _night_environment.environment.fog_light_color
 	_baseline_depth = _night_environment.environment.fog_depth_end
@@ -607,6 +697,8 @@ func _apply_brickell_ssao_budget(enabled: bool) -> void:
 			float(ProjectSettings.get_setting(KEY+"fadeout_to",300.0)))
 
 func _exit_tree() -> void:
+	if _miami_gpu_budget:
+		MiamiCinematic.budgets(false)
 	if _brickell_ssao_budget:
 		_apply_brickell_ssao_budget(false)
 
@@ -630,23 +722,45 @@ func _update_brickell_look() -> void:
 	var use_ao := _brickell_ssao_allowed and city
 	if env.ssao_enabled != use_ao:
 		env.ssao_enabled = use_ao
+	var use_ssil := _miami_native_fx and city
+	if env.ssil_enabled != use_ssil:
+		env.ssil_enabled = use_ssil
+	if use_ssil:
+		var bounce := .15*_brickell_weight
+		if not is_equal_approx(env.ssil_intensity,bounce):
+			env.ssil_intensity = bounce
 	if use_ao:
 		var amount := _brickell_weight*(1.55 if int(_profile_options.get("high_end",0)) == 2 else 1.28)
 		if not is_equal_approx(env.ssao_intensity,amount):
 			env.ssao_intensity = amount
 
+static func _route_sky_material(shader: Shader, cycling: bool) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("wisps",preload("res://assets/environment/miami/sunset_clouds.png"))
+	mat.set_shader_parameter("use_global_cycle",cycling)
+	return mat
+
+static func _cycle_sky(shader: Shader) -> Sky:
+	var sky := Sky.new()
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	sky.sky_material = _route_sky_material(shader,true)
+	return sky
+
 func _setup_day_resources() -> void:
 	var env := _night_environment.environment
-	if not _day_sky:
-		_day_sky = Sky.new()
-		_day_sky.radiance_size = Sky.RADIANCE_SIZE_64
-		_day_sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
-		var material := ShaderMaterial.new()
-		material.shader = preload("res://miami_sky.gdshader")
-		material.set_shader_parameter("wisps",preload("res://assets/environment/miami/sunset_clouds.png"))
-		material.set_shader_parameter("use_global_cycle",true)
-		_day_sky.sky_material = material
-	env.sky = _day_sky
+	if miami and endless:
+		if not _day_sky:
+			_day_sky = _cycle_sky(preload("res://miami_sky.gdshader"))
+		(_day_sky.sky_material as ShaderMaterial).set_shader_parameter("mobile",
+			_mobile or int(_profile_options.get("mobile_profile",-1))>=0)
+		env.sky = _day_sky
+	else:
+		# Keep the deployed day/night sky outside this Miami Endless preview.
+		if not _legacy_day_sky:
+			_legacy_day_sky = _cycle_sky(preload("res://nightshift_global_sky_legacy.gdshader"))
+		env.sky = _legacy_day_sky
 	env.background_mode = Environment.BG_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
@@ -662,6 +776,9 @@ func _setup_day_resources() -> void:
 			if child is MeshInstance3D and (child.layers & Miami.SEA_LAYER) != 0:
 				if child.material_override is ShaderMaterial:
 					_day_water = child.material_override
+					if endless:
+						_day_water.set_shader_parameter("mobile",
+							_mobile or int(_profile_options.get("mobile_profile",-1))>=0)
 					break
 	_day_lamp_power = -1.0
 
@@ -713,7 +830,7 @@ func apply_day_night(values: Dictionary, force := false) -> void:
 	env.fog_light_energy = float(values.fog_energy)+.15*night
 	env.fog_sun_scatter = .10*day+.07*twilight
 	env.background_energy_multiplier = .92+.13*night
-	env.tonemap_exposure = clampf(_day_exposure_base,.79,1.03)*float(values.exposure)
+	env.tonemap_exposure = clampf(_day_exposure_base,.79,1.08 if miami and endless else 1.03)*float(values.exposure)
 	# Reuse the chosen glow pass and powered window/fixture materials; never
 	# force glow on a low profile or add hundreds of per-lot dynamic lights.
 	var urban_glow := 1.0+_brickell_weight*night*(.10 if _brickell_contact_profile >= 0 else .19)
@@ -725,6 +842,9 @@ func apply_day_night(values: Dictionary, force := false) -> void:
 	_night_rim.light_color = values.fill_color
 	_night_rim.light_energy = values.fill_energy
 	_night_rim.visible = _night_rim.light_energy > .01
+	if miami and endless:
+		MiamiCinematic.apply_cycle(env,_night_key,_night_rim,day,twilight,night,
+			_baseline_depth,_miami_native_fx,_brickell_weight)
 	if is_instance_valid(_day_water):
 		_day_water.set_shader_parameter("daylight",day)
 		_day_water.set_shader_parameter("twilight",twilight)

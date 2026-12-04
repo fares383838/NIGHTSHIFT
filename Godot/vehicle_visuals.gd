@@ -20,6 +20,7 @@ const TAIL_GLOW := 0.52
 const BRAKE_GLOW := 3.85
 const GolfMeshWheel = preload("res://golf_garage_wheel.gd")
 const GolfRearLamps = preload("res://golf_rear_lamps.gd")
+const RotorHeat = preload("res://brake_rotor_heat.gd")
 
 class Wheel:
 	var hub: Node3D
@@ -41,6 +42,7 @@ static var _skyline_centers: Array[Vector3] = []
 static var _skyline_radii: Array[float] = []
 
 var _wheels: Array[Wheel] = []
+var _rotor_heat: RotorHeat
 var _lenses: Array[StandardMaterial3D] = []
 var _golf_rear_lamps: GolfRearLamps
 var _amg_front_optics: Array[StandardMaterial3D] = []
@@ -113,6 +115,23 @@ func _init(model: Node3D, car_info: Dictionary) -> void:
 		_set_glow(0.0)
 
 
+## Called only for the local player model during vehicle selection.
+func enable_brake_heat(code: String, mobile := false) -> void:
+	if _rotor_heat or _wheels.is_empty():
+		return
+	_rotor_heat = RotorHeat.new()
+	_rotor_heat.attach(_wheels, _relative_transform, code, mobile)
+
+
+func set_brake_heat_mobile(mobile: bool) -> void:
+	if _rotor_heat:
+		_rotor_heat.set_mobile(mobile)
+
+
+func brake_rotor_temperatures() -> PackedFloat32Array:
+	return _rotor_heat.temperatures() if _rotor_heat else PackedFloat32Array()
+
+
 func front_optics() -> Array[StandardMaterial3D]:
 	return _amg_front_optics
 
@@ -181,6 +200,8 @@ func reset_motion() -> void:
 	_last_impact = 0.0
 	_wheel_travel.fill(0.0)
 	_wheel_velocity.fill(0.0)
+	if _rotor_heat:
+		_rotor_heat.reset()
 	_body.position = BODY_PIVOT
 	_body.rotation = Vector3.ZERO
 	for wheel in _wheels:
@@ -197,6 +218,8 @@ func update_from_physics(delta: float, physics, road_heights: PackedFloat32Array
 		brake_pressed: bool = false) -> void:
 	if not is_instance_valid(_body) or delta <= 0.0:
 		return
+	if _rotor_heat:
+		_rotor_heat.advance(delta,physics,brake_pressed)
 	var target_pitch := -clampf(physics.longitudinal_acceleration / 9.81, -1.2, 1.0) * 0.043
 	var target_roll := -clampf(physics.lateral_acceleration / 9.81, -1.4, 1.4) * 0.037
 	var heave_target := 0.0

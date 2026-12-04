@@ -49,13 +49,17 @@ void fragment() {
 	vec3 flakes = paint_position * 680.0;
 	float flake_footprint = max(length(dFdx(flakes)), length(dFdy(flakes)));
 	float resolvable_flakes = 1.0 - smoothstep(0.45, 1.4, flake_footprint);
-	float flake = smoothstep(0.76, 0.99, noise3(flakes)) * resolvable_flakes;
+	float flake = 0.0;
+	if (resolvable_flakes > 0.002) {
+		flake = smoothstep(0.76, 0.99, noise3(flakes)) * resolvable_flakes;
+	}
 
 	// Very shallow orange peel shapes the broad coat reflections across curved panels.
 	vec3 peel_coordinates = paint_position * 145.0;
 	float peel_footprint = max(length(dFdx(peel_coordinates)), length(dFdy(peel_coordinates)));
 	float peel_detail = 1.0 - smoothstep(0.55, 1.5, peel_footprint);
-	float peel = noise3(peel_coordinates);
+	float peel = 0.5;
+	if (peel_detail > 0.002) { peel = noise3(peel_coordinates); }
 	float height = (peel * 0.000043 + flake * 0.000007) * peel_detail;
 	vec3 dpdx = dFdx(VERTEX);
 	vec3 dpdy = dFdy(VERTEX);
@@ -71,7 +75,10 @@ void fragment() {
 	METALLIC = clamp((port_finish ? 0.30 + flake * 0.24 : 0.23 + flake * 0.28), 0.0, 1.0);
 	ROUGHNESS = (port_finish ? 0.30 : 0.33) + (peel - 0.5) * 0.037 * peel_detail - flake * 0.055;
 	SPECULAR = 0.35 + flake * 0.11;
-	CLEARCOAT = 0.58;
-	CLEARCOAT_ROUGHNESS = (port_finish ? 0.16 + 0.04 * (1.0 - facing) : 0.19) + (peel - 0.5) * 0.021 * peel_detail;
+	// A broad, clear edge lobe sits above the coloured metallic finish.
+	// Use only scene lights/sky, never a hard-coded glowing reflection stripe.
+	CLEARCOAT = 0.69 - flake * 0.035;
+	CLEARCOAT_ROUGHNESS = (port_finish ? 0.143 : 0.167)
+		+ 0.035 * (1.0 - facing) + (peel - 0.5) * 0.021 * peel_detail;
 	AO = mix(0.45, 1.0, dot(texture(ao_texture, uv), ao_channel));
 }

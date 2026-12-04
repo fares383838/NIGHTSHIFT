@@ -20,8 +20,14 @@ func _ready() -> void:
 				material.metallic = 0.0
 				material.roughness = 0.87
 			elif key == "glass":
-				material.albedo_color = Color(0.14, 0.18, 0.22, 0.30)
-				material.roughness = 0.12
-				material.metallic = 0.12
+				# Neutral laminated glass is dielectric. Keep the cabin legible
+				# while the genuine skylight reflection follows the glass curvature.
+				material.albedo_color = Color(0.135, 0.174, 0.203, 0.27)
+				material.roughness = 0.159
+				material.metallic = 0.0
+				material.metallic_specular = 0.53
+				material.clearcoat_enabled = true
+				material.clearcoat = 0.42
+				material.clearcoat_roughness = 0.135
 			materials[key] = material
 			part.set_surface_override_material(i, material)

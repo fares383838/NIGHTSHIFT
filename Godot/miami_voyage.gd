@@ -50,6 +50,9 @@ var _safety_lens: ShaderMaterial
 var _safety_flash: ShaderMaterial
 var _city_mass_concrete: ShaderMaterial
 var _plain_foundation: Material
+var _road_surface: ShaderMaterial
+var _road_native := false
+var _road_brake := 0.0
 
 func prepare(world) -> void:
 	super.prepare(world)
@@ -82,9 +85,12 @@ func prepare(world) -> void:
 	_build_kits()
 	for v in 4:
 		palm_kits.append(_palm_layout(0,0,v))
-	var road := ShaderMaterial.new()
-	road.shader = preload("res://miami_voyage_pavement.gdshader")
-	road.set_shader_parameter("grain",preload("res://assets/asphalt.jpg"))
+	_road_surface = ShaderMaterial.new()
+	_road_surface.shader = preload("res://miami_voyage_pavement.gdshader")
+	_road_surface.set_shader_parameter("surface_albedo",preload("res://assets/environment/miami/urban_ground/albedo.res"))
+	_road_surface.set_shader_parameter("surface_nrh",preload("res://assets/environment/miami/urban_ground/nrh.res"))
+	_road_surface.set_shader_parameter("analytic_reflections",.22 if _road_native else 1.0)
+	_road_surface.set_shader_parameter("lean_surface",_mobile_view and low)
 	var lining := ShaderMaterial.new()
 	lining.shader = preload("res://miami_tunnel.gdshader")
 	extra.resize(27)
@@ -110,7 +116,7 @@ func prepare(world) -> void:
 		for type in [Deck.Surface.ROAD,Deck.Surface.LAND,Deck.Surface.LINING,Deck.Surface.QUAY,Deck.Surface.RAMP]:
 			var part := Deck.new()
 			tile.add_child(part)
-			part.setup(type,[road,shore,lining,sidewalk,street][type])
+			part.setup(type,[_road_surface,shore,lining,sidewalk,street][type])
 			strips.append(part)
 		decks.append(strips)
 		var groups := []
@@ -404,6 +410,10 @@ func _begin_slot(slot: int,index: int) -> void:
 	var phase := -1.0 if mode == B.COAST else 5.0 + 10.0 * posmod(itinerary.variant(index) + 1, 5)
 	var safety := 2.0 if mode == B.TUNNEL else (1.0 if mode == B.BRIDGE else 0.0)
 	road.set_instance_shader_parameter("lamp_context", Vector2(phase, safety))
+	road.set_instance_shader_parameter("road_context", Vector2(index*Route.LENGTH,float(mode==B.CITY)))
+	if mode!=B.CITY:
+		road.set_instance_shader_parameter("west_facades",Vector4.ONE*-500.0)
+		road.set_instance_shader_parameter("east_facades",Vector4.ONE*-500.0)
 	var lenses := tile.get_child(3) as MultiMeshInstance3D
 	lenses.material_override = _safety_lens if safety > 0.0 else null
 	# FLASH shares one mesh for ordinary outdoor safety markers and cranes;
@@ -658,6 +668,9 @@ func _finish_slot(slot: int,index: int) -> void:
 	_dress_city(slot,index,chapter,plan)
 	var driveway_links: Array[Vector3]=[]
 	if mode==B.CITY:
+		var road: Deck = decks[slot][Deck.Surface.ROAD]
+		road.set_instance_shader_parameter("west_facades",_road_lot_stations(plan.rows[0]))
+		road.set_instance_shader_parameter("east_facades",_road_lot_stations(plan.rows[1]))
 		civic_frontage.fit(slot,street_seed,index,plan.streets,_civic_lots,_warp,_mobile_view,plan.plazas)
 		driveway_links = civic_frontage.slots[slot].plan.driveways
 		under_ramp.fit(slot,index,plan.streets,_warp,(index-chapter.y)*Route.LENGTH,
@@ -749,6 +762,32 @@ func advance(station: float,budget: PerformanceManager=null) -> void:
 		tile.show()
 
 
+static func _road_lot_stations(row: Array) -> Vector4:
+	var stations := Vector4.ONE*-500.0
+	for n in mini(row.size(),4):
+		var pick := roundi(float(n)*float(row.size()-1)/3.0) if row.size()>4 else n
+		stations[n] = float(row[pick].x)
+	return stations
+
+
+func set_road_vehicle_reflections(rear_pose: Vector4,traffic_pose: Vector4,brake_gain: float) -> void:
+	if not is_instance_valid(_road_surface): return
+	_road_surface.set_shader_parameter("rear_pose",rear_pose)
+	_road_surface.set_shader_parameter("traffic_pose",traffic_pose)
+	if not is_equal_approx(brake_gain,_road_brake):
+		_road_brake = brake_gain
+		_road_surface.set_shader_parameter("brake_gain",brake_gain)
+
+
+func set_road_native_reflections(enabled: bool) -> void:
+	if _road_native==enabled: return
+	_road_native = enabled
+	if is_instance_valid(_road_surface):
+		_road_surface.set_shader_parameter("analytic_reflections",.22 if enabled else 1.0)
+		if enabled:
+			set_road_vehicle_reflections(Vector4.ZERO,Vector4.ZERO,0.0)
+
+
 func set_night_factor(factor: float) -> void:
 	super.set_night_factor(factor)
 	civic_frontage.set_night_factor(factor)
@@ -756,6 +795,8 @@ func set_night_factor(factor: float) -> void:
 
 func set_mobile_material(enabled: bool) -> void:
 	super.set_mobile_material(enabled)
+	if is_instance_valid(_road_surface):
+		_road_surface.set_shader_parameter("lean_surface",enabled and low)
 	var compact := enabled and low
 	if compact != _city_compact:
 		_city_compact = compact

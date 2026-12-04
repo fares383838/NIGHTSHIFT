@@ -77,11 +77,14 @@ void light() {
 		float fresnel = mix(0.039, 1.0, pow(1.0 - clamp(dot(VIEW, halfway), 0.0, 1.0), 5.0));
 		DIFFUSE_LIGHT += light_color * incidence * 0.96;
 		SPECULAR_LIGHT += light_color * incidence * distribution * geometry * fresnel * SPECULAR_AMOUNT;
+#if CURRENT_RENDERER != RENDERER_COMPATIBILITY
+		// GLES3 can omit this built-in from its directional-only shader variant.
 		if (!LIGHT_IS_DIRECTIONAL) {
 			// Glass beads return part of a headlamp's light toward its source.
 			// Only the source-facing lobe brightens and it retains distance and shadow falloff.
 			float alignment = smoothstep(0.978, 0.9991, dot(LIGHT, VIEW));
 			DIFFUSE_LIGHT += light_color * bead_return * alignment * sqrt(incidence) * 0.43;
 		}
+#endif
 	}
 }

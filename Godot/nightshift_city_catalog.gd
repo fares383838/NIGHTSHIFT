@@ -23,29 +23,47 @@ const SCENES := [
 	preload("res://scenes/environment/miami_buildings/nightshift_pack/gilt_sail.tscn"),
 	preload("res://scenes/environment/miami_buildings/nightshift_pack/rose_portal.tscn"),
 	preload("res://scenes/environment/miami_buildings/nightshift_pack/helix_key.tscn"),
+	# Append, rather than renumbering the original network-seeded catalog.
+	preload("res://assets/buildings/miami_wave2/biscayne_lantern.tscn"),
+	preload("res://assets/buildings/miami_wave2/blue_note_venue.tscn"),
+	preload("res://assets/buildings/miami_wave2/golden_hour_rooftop.tscn"),
+	preload("res://assets/buildings/miami_wave2/hibiscus_sky.tscn"),
+	preload("res://assets/buildings/miami_wave2/maree_beach_apartments.tscn"),
+	preload("res://assets/buildings/miami_wave2/oleander_court.tscn"),
+	preload("res://assets/buildings/miami_wave2/prismatica_nightclub.tscn"),
+	preload("res://assets/buildings/miami_wave2/sunspin_hotel.tscn"),
 ]
+enum { BISCAYNE_LANTERN = 20, BLUE_NOTE, GOLDEN_HOUR, HIBISCUS_SKY,
+	MAREE_BEACH, OLEANDER_COURT, PRISMATICA, SUNSPIN }
 const B = preload("res://miami_voyage_route.gd").Biome
 # Draw from distinct palettes, not a repeating six-building playlist. Keep
 # at least seven choices per row: three reserved tail pieces + three recent
 # spawns can forbid at most six options at any step of the boundary repair.
 const FRONT := {
-	B.COAST: [0,1,2,3,4,5,6,7,8,9],
-	B.CITY: [0,1,2,5,7,8,9,10],
-	B.PORT: [1,3,4,6,8,9,10],
+	# Beach apartments, the pastel hotel and terraces on the waterfront;
+	# clubs, jazz and rooftop terraces on the neon/financial avenues.
+	B.COAST: [0,1,2,3,4,5,6,7,8,9,GOLDEN_HOUR,MAREE_BEACH,OLEANDER_COURT,SUNSPIN],
+	B.CITY: [0,1,2,5,7,8,9,10,BLUE_NOTE,GOLDEN_HOUR,OLEANDER_COURT,PRISMATICA],
+	B.PORT: [1,3,4,6,8,9,10,BLUE_NOTE,PRISMATICA],
 }
 const SKY := {
-	B.COAST: [11,12,13,15,16,18,19],
-	B.CITY: [11,12,13,14,15,16,17,18,19],
-	B.PORT: [11,12,13,14,16,17,18],
+	B.COAST: [11,12,13,15,16,18,19,BISCAYNE_LANTERN,HIBISCUS_SKY],
+	B.CITY: [11,12,13,14,15,16,17,18,19,BISCAYNE_LANTERN,HIBISCUS_SKY],
+	B.PORT: [11,12,13,14,16,17,18,BISCAYNE_LANTERN],
 }
 var meshes: Array[Mesh] = []
 var bounds: Array[AABB] = []
+# Wave II is authored along local -Z; legacy kits use +Z. This is placement
+# metadata only, so the approved mesh, normals, texture coordinates and
+# resources are reused verbatim throughout the world.
+var fronts := PackedInt32Array()
 
 func prepare() -> void:
-	for scene: PackedScene in SCENES:
-		var model := scene.instantiate() as MeshInstance3D
+	for id in SCENES.size():
+		var model := SCENES[id].instantiate() as MeshInstance3D
 		meshes.append(model.mesh)
 		bounds.append(model.mesh.get_aabb())
+		fronts.append(-1 if id >= BISCAYNE_LANTERN else 1)
 		model.free()
 
 static func _shuffle(seed_value: int, index: int, sector: int, frontage: bool) -> PackedInt32Array:

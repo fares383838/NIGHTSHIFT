@@ -419,7 +419,8 @@ func _place_building(slot: int, lot: int, id: int, frontage: bool, sector: int,
 	near_edge += rng.randf_range(0.0,3.0 if frontage else 7.0)
 	var side := -1.0 if sector==B.CITY and not frontage else 1.0
 	var x := side*(near_edge+bounds.size.z*depth*.5)
-	var frame := _warp(Transform3D(Basis(Vector3.UP,-side*PI*.5),
+	var facing := -side*PI*.5*city_catalog.fronts[id]
+	var frame := _warp(Transform3D(Basis(Vector3.UP,facing),
 		Vector3(x,Deck.CITY_GRADE+.32,-along)))
 	var size := Vector3(width,height,depth)
 	var centre := bounds.get_center()

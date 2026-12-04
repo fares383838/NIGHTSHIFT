@@ -72,7 +72,7 @@ func setup(miami: bool, options: Dictionary) -> bool:
 			_world.set_day_night_active(false)
 		_world.apply_night_profile(_rolling_options)
 		_world.select_route(miami,MIAMI_SEED if miami else WANGAN_SEED,
-			Callable(),_budget if miami else null,miami)
+			Callable(),_budget if miami else null,miami,true)
 		if miami:
 			var first_coast:Vector3i=_world.segment_pool.itinerary.chapter(0)
 			var coast_end:float=float(first_coast.y+first_coast.z)*World.Route.LENGTH

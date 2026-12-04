@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode specular_disabled;
 #include "res://miami_coastal_surf.gdshaderinc"
+#include "res://miami_horizon_filter.gdshaderinc"
 
 uniform float daylight : hint_range(0.0,1.0) = 0.0;
 uniform float twilight : hint_range(0.0,1.0) = 1.0;
@@ -101,4 +102,18 @@ void fragment() {
 	float crest = smoothstep(.71,1.20,shape+.12*sparkle) * .082 * (1.0-night*.64);
 	EMISSION = reflection_amount*sky_reflect+sunlight*solar_path*sun_boost+moonlight*lunar_path;
 	EMISSION += crest*mix(vec3(.13,.21,.23),vec3(.08,.118,.17),night);
+
+	if (nightshift_miami_visual_range>0.0) {
+		float depth = max(-VERTEX.z,0.0)/nightshift_miami_visual_range;
+		// Blend the opaque sea into the same phase-dependent air as the
+		// sky, before the final few percent are gently coverage-faded.
+		float air_mix = smoothstep(.70,.976,depth);
+		if (air_mix>.0) {
+			vec3 horizon = ns_bay_horizon_air(-view,sun,moon,vec4(day,dusk,night,dawn));
+			ALBEDO *= 1.0-air_mix;
+			EMISSION = mix(EMISSION,horizon,air_mix);
+			float closing = smoothstep(.921,.997,depth);
+			if (closing>0.0 && ns_bay_dither(FRAGCOORD.xy)<closing) { discard; }
+		}
+	}
 }

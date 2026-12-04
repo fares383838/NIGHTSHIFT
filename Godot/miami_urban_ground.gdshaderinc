@@ -1,4 +1,5 @@
 #include "res://nightshift_scene_lighting.gdshaderinc"
+#include "res://nightshift_surface_filter.gdshaderinc"
 
 // Independent array layers keep the period seamless at every mip (no atlas
 // bleed). Both arrays share the exact same four layers, orientation and scale.
@@ -79,10 +80,16 @@ vec3 urban_normal(vec3 face, vec3 view_point, vec2 mapped_metres, vec2 xy) {
 float urban_joint(float n, float pitch, float width) {
 	// Signed distance in metres. Clamp subpixel coverage rather than widening
 	// a 7mm cut into a painted line on distant triangles.
+#if CURRENT_RENDERER == RENDERER_MOBILE
 	float d=abs(mod(n+pitch*.5,pitch)-pitch*.5);
 	float pix=max(fwidth(n),.001);
 	float resolved=width/(width+pix*.55);
 	return (1.-smoothstep(width*.50,width+pix*.55,d))*resolved;
+#else
+	// Shift the periodic interval to the centre of its cell, so a joint
+	// across a slab seam keeps exactly the same width on both sides.
+	return ns_surface_repeat(n+pitch*.5,fwidth(n),pitch,pitch*.5-width,pitch*.5+width);
+#endif
 }
 
 vec2 urban_cuts(vec2 metres, vec2 spacing) {

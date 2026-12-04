@@ -6,6 +6,11 @@ const SSR_STEPS := 80
 const FOG_XY := 88
 const FOG_Z := 56
 const SETTINGS := "rendering/environment/"
+const HAZE_START := Vector3(298.0,269.0,254.0)
+const HAZE_FAR_FRACTION := Vector3(.982,.970,.982)
+const DESKTOP_HAZE_STRENGTH := Vector3(.85,.89,.92)
+const MOBILE_HAZE_STRENGTH := Vector3(.90,.92,.94)
+const DEPTH_HAZE_CURVE := Vector3(1.24,1.17,1.13)
 
 
 static func apply_environment(env: Environment, options: Dictionary, renderer: String, mobile: bool) -> bool:
@@ -34,8 +39,8 @@ static func apply_environment(env: Environment, options: Dictionary, renderer: S
 	env.sdfgi_enabled = false
 	env.volumetric_fog_enabled = native and env.fog_enabled
 	if native:
-		env.volumetric_fog_density = .00024
-		env.volumetric_fog_length = 470.0
+		env.volumetric_fog_density = .000072
+		env.volumetric_fog_length = 430.0
 		env.volumetric_fog_detail_spread = 2.0
 		env.volumetric_fog_anisotropy = .40
 		env.volumetric_fog_albedo = Color("#d8c6c1")
@@ -81,6 +86,17 @@ static func budgets(enabled: bool) -> void:
 			int(ProjectSettings.get_setting(FOG+"volume_depth")))
 
 
+static func apply_distance_haze(env: Environment, phase: Vector3, clip_m: float, mobile: bool) -> void:
+	# Leave the player's Fog toggle and the existing day/dusk/night tones
+	# untouched. Distance fog is zero through the near world and starts only
+	# ~250–300 m away. A longer soft shoulder replaces a solid haze wall.
+	var weights := phase/maxf(phase.x+phase.y+phase.z,.001)
+	env.fog_depth_begin = HAZE_START.dot(weights)
+	env.fog_depth_end = maxf(env.fog_depth_begin+40.0,clip_m*HAZE_FAR_FRACTION.dot(weights))
+	env.fog_depth_curve = DEPTH_HAZE_CURVE.dot(weights)
+	env.fog_density = (MOBILE_HAZE_STRENGTH if mobile else DESKTOP_HAZE_STRENGTH).dot(weights)
+
+
 static func apply_cycle(env: Environment, key: DirectionalLight3D, fill: DirectionalLight3D,
 		day: float, sunset: float, night: float, base_depth: float, native: bool, city: float,
 		use_legacy_depth := true) -> void:
@@ -106,7 +122,7 @@ static func apply_cycle(env: Environment, key: DirectionalLight3D, fill: Directi
 	# Use the actual sun and moon. Keep the near road clear, with the
 	# stronger golden scattering concentrated in off-road banks.
 	if env.volumetric_fog_enabled and native:
-		env.volumetric_fog_density = .000115*day+.00026*sunset+.000145*night
+		env.volumetric_fog_density = .000052*day+.000091*sunset+.000057*night
 		env.volumetric_fog_anisotropy = .32*day+.58*sunset+.23*night
 		env.volumetric_fog_albedo = Color("#cfdeed").lerp(Color("#f1d0af"),sunset).lerp(Color("#7f9abb"),night)
 		env.volumetric_fog_sky_affect = .031*day+.060*sunset+.020*night

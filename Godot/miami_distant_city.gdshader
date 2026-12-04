@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode diffuse_lambert, specular_schlick_ggx, shadows_disabled;
 #include "res://nightshift_scene_lighting.gdshaderinc"
+#include "res://miami_horizon_filter.gdshaderinc"
+#include "res://nightshift_surface_filter.gdshaderinc"
 global uniform vec4 nightshift_sky_cycle;
 global uniform vec3 nightshift_sky_sun;
 
@@ -28,8 +30,6 @@ void vertex() {
 	facade_m=vec2(mix(m.x,m.z,abs(NORMAL.x)),m.y);
 	building_look=INSTANCE_CUSTOM;
 	east_face=dot(normalize(MODEL_NORMAL_MATRIX*NORMAL),vec3(.83,.0,.55))*.5+.5;
-	// Toward local -Z is the route direction. The silhouette yaw is small
-	// and the fade margins include that projection's worst displacement.
 	vec2 forward=-normalize(MODEL_MATRIX[2].xz);
 	trailing_m=dot(CAMERA_POSITION_WORLD.xz-MODEL_MATRIX[3].xz,forward);
 }
@@ -69,11 +69,18 @@ vec3 reflected_sky(vec3 ray, float twilight, float moon) {
 void fragment() {
 	float range=length(VERTEX);
 	float vanish=smoothstep(outer_range-310.,outer_range,range);
-	// Rear and mobile-ahead fade stay inside the streamer's own ranges.
-	vanish=max(vanish,smoothstep(325.,461.,trailing_m));
-	if (outer_range<1300.) { vanish=max(vanish,smoothstep(742.,946.,-trailing_m)); }
+	// Match the camera-space far plane in either direction. A rearward
+	// glance no longer erases every skyscraper starting at 325 m.
+	if (nightshift_miami_visual_range>0.0) {
+		float depth=max(-VERTEX.z,0.0)/nightshift_miami_visual_range;
+		vanish=max(vanish,smoothstep(.90,.995,depth));
+	} else {
+		// The rolling Home preview keeps its authored original reach.
+		vanish=max(vanish,smoothstep(325.,461.,trailing_m));
+		if (outer_range<1300.) { vanish=max(vanish,smoothstep(742.,946.,-trailing_m)); }
+	}
 	if (vanish>.001) {
-		float ordered=fract(52.9829189*fract(dot(FRAGCOORD.xy,vec2(.06711056,.00583715))));
+		float ordered=ns_bay_dither(FRAGCOORD.xy);
 		if (vanish>ordered) { discard; }
 	}
 	float twilight=nightshift_sky_cycle.y;
@@ -85,14 +92,15 @@ void fragment() {
 	// from the subset of windows that actually contain a lit room.
 	vec2 spacing=mix(vec2(3.12,3.40),vec2(4.10,3.87),building_look.g);
 	vec2 grid=facade_m/spacing;
-	vec2 fp=min(fwidth(grid),vec2(1.0));
-	float resolve=1.-smoothstep(.24,.80,max(fp.x,fp.y));
-	vec2 f=abs(fract(grid)-.5);
-	vec2 panes=1.-smoothstep(vec2(.257,.257)-fp*.22,vec2(.323,.325)+fp*.39,f);
+	vec2 fp=fwidth(grid);
+	float resolve=1.-smoothstep(.24,.84,max(fp.x,fp.y));
+	vec2 panes=vec2(ns_surface_repeat(grid.x,fp.x,1.,.210,.790),
+		ns_surface_repeat(grid.y,fp.y,1.,.209,.791));
 	float shell=(1.-top_face) * smoothstep(.074,.21,tower_height);
-	float room_glass=shell*mix(.36,panes.x*panes.y,resolve);
-	vec2 wall_panels=1.-smoothstep(vec2(.429,.393)-fp*.28,vec2(.471,.464)+fp*.32,f);
-	float curtain_wall=(1.-top_face)*mix(.77,wall_panels.x*wall_panels.y,resolve);
+	float room_glass=shell*panes.x*panes.y;
+	vec2 wall_panels=vec2(ns_surface_repeat(grid.x,fp.x,1.,.050,.950),
+		ns_surface_repeat(grid.y,fp.y,1.,.0715,.9285));
+	float curtain_wall=(1.-top_face)*wall_panels.x*wall_panels.y;
 
 	// Mostly polished ocean blue, some deeply tinted midnight towers and a
 	// smaller family of bronze low-e glazing. The seed belongs to the tower.
@@ -130,9 +138,13 @@ void fragment() {
 	float occupancy=smoothstep(.75,.963,tenant)*(.45+.55*building_look.a);
 	float warm=step(.876,tenant);
 	vec3 lamp=mix(vec3(.57,.74,.93),vec3(.96,.54,.27),warm);
-	float dots=mix(.026*shell,occupancy*room_glass,resolve);
+	// Once several rooms fit in a pixel, crossfade both occupancy AND hue
+	// to their expected energy. A single random amber lease must not flash.
+	vec3 average_lamp=mix(vec3(.57,.74,.93),vec3(.96,.54,.27),.81);
+	float average_dots=.042*(.45+.55*building_look.a)*shell;
+	vec3 dots=mix(average_lamp*average_dots,lamp*occupancy*room_glass,resolve);
 	float lamp_fade=(1.-smoothstep(600.,outer_range-50.,range))*(1.-haze*.38);
-	vec3 room_light=lamp*dots*lamp_fade*supply*(OUTPUT_IS_SRGB ? .49 : .73);
+	vec3 room_light=dots*lamp_fade*supply*(OUTPUT_IS_SRGB ? .49 : .73);
 	// Cubemap-free, scene-colored layer: just low radiance from the virtual
 	// sky, no glow source. This carries the glass colors in Compatibility too.
 	float return_scale=(OUTPUT_IS_SRGB ? .88 : 1.04)*(1.-moon*.51);

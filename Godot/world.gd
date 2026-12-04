@@ -39,6 +39,7 @@ var miami := false
 const Voyage = preload("res://miami_voyage.gd")
 const BrickellContact = preload("res://miami_brickell_contact.gd")
 const MiamiCinematic = preload("res://miami_cinematic_profile.gd")
+const Quality = preload("res://render_quality.gd")
 const MiamiDepthFog = preload("res://miami_depth_fog.gd")
 var _miami_fog_mobile := false
 # Caches the actual preset before applying the Miami daylight grade. Dawn,
@@ -46,7 +47,8 @@ var _miami_fog_mobile := false
 var _miami_base_contrast := 1.025
 var _miami_base_sat := 1.025
 var _miami_base_agx := 1.20
-var _miami_shadow_defaults := Vector4(145.0,.1,.2,.5)
+var _miami_visual_range := 0.0
+var _optical_preview := false
 const MIAMI_PROBE_COOLDOWN_MS := 15000
 const MIAMI_SKY_SAMPLE_COUNT := 12
 var _miami_radiance_index := -1
@@ -77,9 +79,10 @@ var _wangan_pool: SegmentPool
 var _home_environment: Environment
 var _sun_basis: Basis
 var _sun_shadow_splits := Vector3(.1,.2,.5)
+var _sun_shadow_fade := .8
 var _profile_options := {}
 
-func select_route(infinite: bool, session_seed: int = 0, director: Callable = Callable(), budget: PerformanceManager = null, florida := false) -> void:
+func select_route(infinite: bool, session_seed: int = 0, director: Callable = Callable(), budget: PerformanceManager = null, florida := false, optical_preview := false) -> void:
 	var streamed := infinite or florida
 	var was_streamed := endless or miami
 	var map_changed := miami != florida
@@ -92,6 +95,7 @@ func select_route(infinite: bool, session_seed: int = 0, director: Callable = Ca
 		segment_pool.hide()
 	endless = infinite
 	miami = florida
+	_optical_preview = optical_preview
 	station_origin = 0.0
 	_brickell_at = 0.0
 	_brickell_visual_cell = BRICKELL_NO_CELL
@@ -578,10 +582,10 @@ func _update_miami_ambiance(at: float) -> void:
 	if step!=_sky_step and _voyage_sky:
 		_sky_step=step
 		_voyage_sky.sky_material.set_shader_parameter("nightfall",step*.025)
-	# The optional no-clock preview retains its original sector tints and
-	# uses the same range as a live dusk/night rather than legacy 2.35 km fog.
-	MiamiDepthFog.apply_phase(env,Vector3(0.0,1.0-dusk,dusk),
-		SECTOR_FOG[previous].lerp(SECTOR_FOG[ch.x],blend),0.0,_miami_fog_mobile)
+	# The no-clock path keeps its sector palette and the same distance
+	# envelope as the equivalent live dusk/night.
+	_apply_miami_distance_haze(env,Vector3(0.0,1.0-dusk,dusk),
+		SECTOR_FOG[previous].lerp(SECTOR_FOG[ch.x],blend),0.0)
 	env.background_energy_multiplier=.82*scale_factor
 	env.ambient_light_energy=.72*lerpf(.81,1.,scale_factor)
 	_night_key.light_energy=.67*scale_factor
@@ -627,6 +631,7 @@ func install_night_lighting(environment: Environment, key: DirectionalLight3D, r
 	_sun_basis = _night_key.basis
 	_sun_shadow_splits = Vector3(_night_key.directional_shadow_split_1,
 		_night_key.directional_shadow_split_2,_night_key.directional_shadow_split_3)
+	_sun_shadow_fade = _night_key.directional_shadow_fade_start
 	_pc_sky = environment.sky
 	if not _mobile and RenderingServer.get_current_rendering_method() == "forward_plus":
 		_pc_sky = Sky.new()
@@ -645,8 +650,13 @@ func install_night_lighting(environment: Environment, key: DirectionalLight3D, r
 
 func apply_night_profile(options: Dictionary) -> void:
 	_profile_options = options
-	var mobile := int(options.get("mobile_profile",-1)) >= 0 or _mobile
+	var profile := int(options.get("mobile_profile",-1))
+	var mobile := profile >= 0 or _mobile
 	var is_miami_endless := miami and endless
+	var viz := Quality.race_draw_distance(true,maxi(0,profile) if mobile else -1,options) if is_miami_endless and not _optical_preview else 0.0
+	if _miami_visual_range != viz:
+		_miami_visual_range = viz
+		RenderingServer.global_shader_parameter_set(&"nightshift_miami_visual_range",_miami_visual_range)
 	_night_environment.environment.sky = _harbour_sky if mobile else _pc_sky
 	_pc_ultra = not mobile and not _mobile and RenderingServer.get_current_rendering_method() == "forward_plus" and options["high_end"] == 2
 	if _pc_ultra and not is_miami_endless and _pc_probes.is_empty():
@@ -677,7 +687,8 @@ func apply_night_profile(options: Dictionary) -> void:
 	_night_key.directional_shadow_split_1 = _sun_shadow_splits.x
 	_night_key.directional_shadow_split_2 = _sun_shadow_splits.y
 	_night_key.directional_shadow_split_3 = _sun_shadow_splits.z
-	preload("res://render_quality.gd").apply(_night_environment.environment, _night_key, options)
+	_night_key.directional_shadow_fade_start = _sun_shadow_fade
+	Quality.apply(_night_environment.environment,_night_key,options)
 	if miami:
 		var env := _night_environment.environment
 		if not _miami_sky:
@@ -727,11 +738,10 @@ func apply_night_profile(options: Dictionary) -> void:
 		_miami_base_contrast = env.adjustment_contrast
 		_miami_base_sat = env.adjustment_saturation
 		_miami_base_agx = env.tonemap_agx_contrast
-		_miami_shadow_defaults = Vector4(_night_key.directional_shadow_max_distance,
-			_night_key.directional_shadow_split_1,_night_key.directional_shadow_split_2,
-			_night_key.directional_shadow_split_3)
+		if not _optical_preview:
+			Quality.apply_miami_distance_shadows(_night_key,options,mobile)
 		MiamiDepthFog.configure(env)
-		MiamiDepthFog.apply_phase(env,Vector3(0.0,1.0,0.0),env.fog_light_color,0.0,_miami_fog_mobile)
+		_apply_miami_distance_haze(env,Vector3(0.0,1.0,0.0),env.fog_light_color,0.0)
 		if is_instance_valid(_miami_voyage):
 			if _miami_voyage.has_method("set_road_native_reflections"):
 				_miami_voyage.call("set_road_native_reflections",_miami_native_fx)
@@ -956,7 +966,7 @@ func apply_day_night(values: Dictionary, force := false) -> void:
 	if miami and endless:
 		MiamiCinematic.apply_cycle(env,_night_key,_night_rim,day,twilight,night,
 			_baseline_depth,_miami_native_fx,_brickell_weight,false)
-		MiamiDepthFog.apply_phase(env,Vector3(day,twilight,night),fog,sky_weights.w,_miami_fog_mobile)
+		_apply_miami_distance_haze(env,Vector3(day,twilight,night),fog,sky_weights.w)
 		_apply_miami_clear_daylight(env,day)
 		if _miami_native_fx:
 			_update_miami_radiance(float(values.get("phase",0.0)),sky_weights,sun,moon)
@@ -1008,23 +1018,11 @@ func _apply_miami_clear_daylight(env: Environment, day: float) -> void:
 	env.adjustment_saturation = _miami_base_sat+.014*strength
 	if env.tonemap_mode == Environment.TONE_MAPPER_AGX:
 		env.tonemap_agx_contrast = _miami_base_agx+.034*strength
-	_update_miami_clear_shadow_reach(strength)
 
-func _update_miami_clear_shadow_reach(strength: float) -> void:
-	# The near road keeps its original cascade split positions. Only the last
-	# cascade reaches farther in daylight Brickell (including the aerial view),
-	# and only when users already chose High shadows. No extra cascade/atlas.
-	if _miami_fog_mobile or int(_profile_options.get("shadows",0))!=2 or not _night_key.shadow_enabled:
-		return
-	var defaults := _miami_shadow_defaults
-	var reach := lerpf(defaults.x,maxf(defaults.x,235.0),strength*_brickell_weight)
-	if is_equal_approx(_night_key.directional_shadow_max_distance,reach):
-		return
-	var scale := defaults.x/maxf(reach,.01)
-	_night_key.directional_shadow_max_distance = reach
-	_night_key.directional_shadow_split_1 = defaults.y*scale
-	_night_key.directional_shadow_split_2 = defaults.z*scale
-	_night_key.directional_shadow_split_3 = defaults.w*scale
+func _apply_miami_distance_haze(env: Environment, weights: Vector3, tint: Color, dawn: float) -> void:
+	MiamiDepthFog.apply_phase(env,weights,tint,dawn,_miami_fog_mobile)
+	if _miami_visual_range>0.0:
+		MiamiCinematic.apply_distance_haze(env,weights,_miami_visual_range,_miami_fog_mobile)
 
 func _set_open_air_lamps(power: float, force: bool) -> void:
 	var quantized := roundf(clampf(power,0.0,1.0)*48.0)/48.0

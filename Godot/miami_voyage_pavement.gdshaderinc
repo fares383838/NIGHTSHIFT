@@ -146,6 +146,21 @@ void fragment() {
 	float center_yellow = min(abs(x-5.65),abs(x-7.75));
 	float white = max(lane*dash,mask_line(white_edge,.085));
 	float yellow = mask_line(center_yellow,.090);
+	#ifdef NIGHTSHIFT_ROAD_PC
+	// Single stripes and dashes are filtered independently in true route
+	// metres, even at grazing angles. Keep original authored line positions.
+	vec2 road_pixel = fwidth(metres);
+	float dash_area = ns_surface_repeat(station,road_pixel.y,13.0,.084,3.155);
+	float lane_coverage = ns_surface_interval(travel_x,road_pixel.x,-1.915,-1.785)
+		+ns_surface_interval(travel_x,road_pixel.x,1.785,1.915);
+	lane_coverage += ns_surface_interval(x,road_pixel.x,-5.315,-5.185)*outer_lane1
+		+ns_surface_interval(x,road_pixel.x,-8.815,-8.685)*outer_lane2;
+	float edge_coverage = ns_surface_interval(x+extra,road_pixel.x,-5.735,-5.565)
+		+ns_surface_interval(x,road_pixel.x,18.965,19.135);
+	white = min(1.0,edge_coverage+lane_coverage*dash_area);
+	yellow = min(1.0,ns_surface_interval(x,road_pixel.x,5.56,5.74)
+		+ns_surface_interval(x,road_pixel.x,7.66,7.84));
+#endif
 	float paint = max(white,yellow);
 	vec3 white_mul = white_paint.rgb*(.82+.19*grit);
 	vec3 yellow_mul = yellow_paint.rgb*(.84+.16*grit);
@@ -174,7 +189,11 @@ void fragment() {
 	float peaks = .7*finish.b+.3*alternate.b;
 	float dry_finish = max(.685,peaks)+.055*physical.y;
 	float wet_finish = .178+.087*(1.0-physical.x)+.055*grit;
-	ROUGHNESS = clamp(mix(dry_finish,wet_finish,film)+paint*.105+physical.z*.14+patched.y*.082,.219,.97);
+	// Variance removed from the minified aggregate normals belongs in
+	// roughness, not a sharp, sparkling highlight at the road's horizon.
+	float crest = smoothstep(.074,.92,viewport_footprint);
+	float rough = mix(dry_finish,wet_finish,film)+paint*.105+physical.z*.14+patched.y*.082;
+	ROUGHNESS = clamp(sqrt(rough*rough + crest*mix(.019,.046,film)),.219,.97);
 	SPECULAR = mix(.30,.51,film)+.023*paint;
 	AO = max(.72,AO-.091*physical.z);
 #endif
@@ -184,7 +203,7 @@ void fragment() {
 		CLEARCOAT_ROUGHNESS = .18+.19*(1.0-film);
 #ifdef NIGHTSHIFT_ROAD_PC
 		CLEARCOAT = film*(.29-.11*paint)*(.82+.18*grit);
-		CLEARCOAT_ROUGHNESS = .14+.23*(1.0-film)+.08*paint;
+		CLEARCOAT_ROUGHNESS = .14+.23*(1.0-film)+.08*paint+.096*crest;
 #endif
 	}
 

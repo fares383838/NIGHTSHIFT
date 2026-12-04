@@ -363,7 +363,7 @@ func _ready() -> void:
 	RenderQuality.apply_display(get_window(), _active_graphics())
 	_apply_graphics_profile()
 	get_window().size_changed.connect(func() -> void:
-		RenderQuality.apply_viewport(get_viewport(), _active_graphics())
+		RenderQuality.apply_viewport(get_viewport(), _active_graphics(), _miami_race_visibility())
 		_miami_resolution.forget()
 	)
 	_make_contact_shadow()
@@ -388,7 +388,7 @@ func _ready() -> void:
 	_build_intro_dof()
 	camera.current = true
 	camera.near = 0.12
-	camera.far = RenderQuality.MOBILE_FAR[mobile_profile] if mobile_profile >= 0 else RenderQuality.RACE_FAR_PC
+	_apply_race_camera_distance()
 	camera.fov = 63
 	_build_traffic()
 	_build_rival_kit()
@@ -1219,14 +1219,23 @@ func set_touch_settings(simulate: bool, size_factor: float, opacity: float) -> v
 	_save_preferences()
 
 
+func _miami_race_visibility() -> bool:
+	# The showroom/rolling Home have their own camera and visibility budgets.
+	return is_instance_valid(world) and world.miami and world.endless and state != "menu"
+
+
+func _apply_race_camera_distance() -> void:
+	camera.far = RenderQuality.race_draw_distance(_miami_race_visibility(), mobile_profile, _active_graphics())
+
+
 func _apply_graphics_profile() -> void:
 	_miami_resolution.forget()
 	var options := _active_graphics()
-	RenderQuality.apply_viewport(get_viewport(), options)
+	RenderQuality.apply_viewport(get_viewport(), options, _miami_race_visibility())
 	RenderQuality.apply_device_budgets(options)
 	CarPaint.set_quality(int(options.get("high_end",1)))
 	world.apply_night_profile(options)
-	camera.far = RenderQuality.MOBILE_FAR[mobile_profile] if mobile_profile >= 0 else RenderQuality.RACE_FAR_PC
+	_apply_race_camera_distance()
 	_sync_headlight_quality()
 	if vehicle_rig:
 		vehicle_rig.set_brake_heat_mobile(mobile_profile>=0)
@@ -1238,6 +1247,7 @@ func _apply_graphics_profile() -> void:
 			cockpit.set_mirror_environment(world.get_world_3d().environment)
 	world.apply_visual_options(options)
 	lobby_background.apply_graphics_profile(options)
+	_configure_traffic_horizon()
 
 
 func _sync_headlight_quality() -> void:
@@ -1252,11 +1262,25 @@ func _sync_headlight_quality() -> void:
 			and RenderingServer.get_current_rendering_method() == "forward_plus")
 
 
+func _configure_traffic_horizon() -> void:
+	# Never extend traffic simulation or invent traffic. These small lens
+	# markers are tied to the same pooled moving vehicles and day/night state.
+	var reach := 0.0
+	if _miami_race_visibility():
+		reach = minf(camera.far - 25.0, 740.0 if mobile_profile < 0 else 620.0)
+	for pool in [traffic, opposing_traffic]:
+		for car: Dictionary in pool:
+			car.lamps.set_horizon_reach(reach)
+
+
 func _configure_traffic_rendering() -> void:
 	for pool in [traffic, opposing_traffic]:
 		for car: Dictionary in pool:
 			for node in car.mesh.find_children("*", "GeometryInstance3D", true, false):
 				var geometry := node as GeometryInstance3D
+				# Distant emissive lenses have their own route/profile fade.
+				if geometry.has_meta("traffic_horizon_lens"):
+					continue
 				if not geometry.has_meta("pc_geometry"):
 					geometry.set_meta("pc_geometry", [geometry.cast_shadow, geometry.visibility_range_end,
 						geometry.visibility_range_end_margin, geometry.lod_bias])
@@ -1413,6 +1437,9 @@ func _show_menu() -> void:
 	_showcase(0.0)
 	world.hide()
 	player.hide()
+	_apply_race_camera_distance()
+	RenderQuality.apply_viewport(get_viewport(), _active_graphics())
+	_configure_traffic_horizon()
 	lobby_background.set_rolling_course(miami_selected)
 	lobby_background.set_active(true)
 
@@ -1591,6 +1618,9 @@ func _start(with_intro: bool = false) -> void:
 	if is_instance_valid(engine_audio):
 		engine_audio.reset_run()
 	state = "running"
+	_apply_race_camera_distance()
+	RenderQuality.apply_viewport(get_viewport(), _active_graphics(), _miami_race_visibility())
+	_configure_traffic_horizon()
 	world.show()
 	player.show()
 	camera.make_current()

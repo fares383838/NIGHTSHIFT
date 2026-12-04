@@ -26,6 +26,8 @@ const RACE_FAR_PC := 10000.0
 const RACE_FAR_MOBILE := 2500.0
 const MOBILE_NAMES := ["Faible", "Moyen", "Élevé"]
 const MOBILE_FAR := [1500.0, 2000.0, RACE_FAR_MOBILE]
+const MIAMI_ENDLESS_PC_FAR := [1000.0, 1000.0, 1200.0]
+const MIAMI_ENDLESS_MOBILE_FAR := [550.0, 600.0, 650.0]
 const MOBILE_SCALE := [0.60, 0.75, 0.85]
 const MOBILE_TRAFFIC := [8, 12, 16]
 const MOBILE_OPPOSING := [6, 9, 12]
@@ -119,7 +121,15 @@ static func mobile_options(profile: int, pc_options: Dictionary) -> Dictionary:
 		"high_end": 0, "fps": 1, "vsync": 1, "fullscreen": pc_options["fullscreen"]}
 
 
-static func apply_viewport(viewport: Viewport, options: Dictionary) -> void:
+static func race_draw_distance(miami_endless: bool, mobile_profile: int, options: Dictionary) -> float:
+	if mobile_profile >= 0:
+		var profile := clampi(mobile_profile,0,MOBILE_NAMES.size()-1)
+		return MIAMI_ENDLESS_MOBILE_FAR[profile] if miami_endless else MOBILE_FAR[profile]
+	var quality := clampi(int(options.get("high_end",1)),0,2)
+	return MIAMI_ENDLESS_PC_FAR[quality] if miami_endless else RACE_FAR_PC
+
+
+static func apply_viewport(viewport: Viewport, options: Dictionary, miami_endless := false) -> void:
 	var profile := int(options.get("mobile_profile", -1))
 	var mobile := profile >= 0
 	var scale: float = SCALES[options["scale"]]
@@ -145,9 +155,22 @@ static func apply_viewport(viewport: Viewport, options: Dictionary) -> void:
 	if not compatibility:
 		viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if aa==AA_SMAA else (
 			Viewport.SCREEN_SPACE_AA_FXAA if aa==AA_FXAA else Viewport.SCREEN_SPACE_AA_DISABLED)
+	var quality := clampi(int(options.get("high_end",1)),0,2)
 	viewport.anisotropic_filtering_level = [Viewport.ANISOTROPY_2X, Viewport.ANISOTROPY_4X, Viewport.ANISOTROPY_8X][profile] if mobile else Viewport.ANISOTROPY_16X
 	viewport.use_occlusion_culling = false
-	viewport.mesh_lod_threshold = [3.0,2.0,1.0][profile] if mobile else (.85 if int(options["high_end"])==2 else 1.15)
+	viewport.mesh_lod_threshold = [3.0,2.0,1.0][profile] if mobile else (.85 if quality==2 else 1.15)
+	viewport.texture_mipmap_bias = 0.0
+	if miami_endless and not mobile:
+		if quality == 0:
+			viewport.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
+		else:
+			viewport.mesh_lod_threshold = .61 if quality==2 else .77
+			# A modest negative bias strengthens oblique asphalt/facades without
+			# replacing the mip chain. Don't amplify shimmer under heavy scaling,
+			# under TAA's own sharpening, or when AA was explicitly disabled.
+			var stability := smoothstep(.70,.92,viewport.scaling_3d_scale)
+			var bias := -.22 if viewport.use_taa else (-.11 if aa==0 else -.28)
+			viewport.texture_mipmap_bias = bias*stability
 
 
 static func apply_device_budgets(options: Dictionary) -> void:
@@ -248,6 +271,24 @@ static func apply(environment: Environment, sun: DirectionalLight3D, options: Di
 		sun.directional_shadow_blend_splits = true
 		if not lobby:
 			sun.light_volumetric_fog_energy = 0.65
+
+
+static func apply_miami_distance_shadows(sun: DirectionalLight3D, options: Dictionary, mobile: bool) -> void:
+	var quality := int(options.get("high_end",0))
+	if mobile or quality < 1 or int(options.get("shadows",0)) != 2 or not sun.shadow_enabled:
+		return
+	var native := RenderingServer.get_current_rendering_method() == "forward_plus"
+	var reach := 332.0 if quality>=2 else 288.0
+	# Pin split boundaries in world metres, rather than multiplying a narrow
+	# close cascade's size alongside the increased far distance. Near tire
+	# contacts and barriers keep high resolution; the final cascade is softer.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if native else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = reach
+	sun.directional_shadow_split_1 = (17.0 if native else 26.0)/reach
+	sun.directional_shadow_split_2 = 51.0/reach
+	sun.directional_shadow_split_3 = 124.0/reach
+	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_fade_start = .82
 
 
 static func _apply_glow(environment: Environment, enabled: bool, profile: int, cinematic: bool, lobby: bool) -> void:

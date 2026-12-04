@@ -34,7 +34,9 @@ const Civic = preload("res://miami_civic_frontage.gd")
 var civic_frontage := Civic.new()
 const DistantCity = preload("res://miami_distant_city.gd")
 const BayHorizon = preload("res://miami_bay_horizon.gd")
+const FarFrontage = preload("res://miami_far_frontage.gd")
 var distant_city := DistantCity.new()
+var far_frontage := FarFrontage.new()
 var bay_horizon := BayHorizon.new()
 const EastGardens = preload("res://miami_east_gardens.gd")
 var east_gardens := EastGardens.new()
@@ -73,10 +75,14 @@ var _road_hero_tail := Vector4.ZERO
 var _road_traffic_tail := Vector4.ZERO
 var _road_native := false
 var _road_brake := 0.0
+var _range_guard_cell := -2147483648
+var _range_guard := Vector2i.ZERO
+var _distance_preview := false
 
 func prepare(world) -> void:
 	super.prepare(world)
 	_road_owner = weakref(world)
+	_distance_preview = bool(world._optical_preview)
 	_city_compact = low
 	_mobile_view = int(world._night_profile) >= 0 or bool(world._mobile)
 	route = itinerary
@@ -218,10 +224,12 @@ func prepare(world) -> void:
 		under_ramp.prepare(tile)
 		civic_frontage.prepare(tile)
 		distant_city.prepare(tile)
+		far_frontage.prepare(tile,city_catalog)
 		bay_horizon.prepare(tile)
 		east_gardens.prepare(tile)
 	south_beach.prepare(tiles)
 	_apply_road_profile(_mobile_view)
+	_apply_frontage_visibility(_mobile_view)
 	cache.clear()
 	last_cell = -100
 
@@ -391,6 +399,10 @@ func _marina(v: int) -> void:
 
 
 func begin(seed_value: int, director: Callable = Callable(), budget: PerformanceManager = null) -> void:
+	var owner = _road_owner.get_ref() if _road_owner else null
+	_distance_preview = is_instance_valid(owner) and bool(owner._optical_preview)
+	_apply_frontage_visibility(_mobile_view)
+	_range_guard_cell = -2147483648
 	warm_index = -2147483648
 	warm_group = 0
 	warm_item = 0
@@ -748,6 +760,7 @@ func _finish_slot(slot: int,index: int) -> void:
 			node.multimesh.visible_instance_count = 0
 	var plan := city_layout(index)
 	_dress_city(slot,index,chapter,plan)
+	far_frontage.fit(slot,index,[] if _distance_preview else [hotel_slots[slot],tower_slots[slot]])
 	var built_city := mode == B.CITY
 	_pack_city_shadows(slot,built_city)
 	var edge_envelope := CityLayout.height_envelope(chapter,index,Route.LENGTH*.5) if built_city else 0.0
@@ -827,18 +840,38 @@ func _warm_next(index: int) -> void:
 
 func advance(station: float,budget: PerformanceManager=null) -> void:
 	var cell := floori(station/Route.LENGTH)
-	var reach := 4 if low else (6 if _mobile_view else 9)
-	if budget:
-		reach=mini(reach,budget.ahead())
-	if cell==last_cell and reach==_budget_tier:
+	# The same 13-slot ring now covers the camera in both directions. Its
+	# warm slot is still hidden. A glance back no longer exposes a truncated
+	# highway, and switching direction never invalidates a loaded tile.
+	var rear := 3 if _mobile_view else 5
+	var reach := (3 if low else 5) if _mobile_view else 6
+	if budget and budget.tier>=2 and not (_mobile_view and low):
+		reach -= 1
+	if _distance_preview:
+		# The Home camera retains the old scenery lease, not race settings.
+		rear = 2
+		reach = 4 if low else (6 if _mobile_view else 9)
+		if budget:
+			reach = mini(reach,budget.ahead())
+	elif not _mobile_view:
+		var owner = _road_owner.get_ref() if _road_owner else null
+		if is_instance_valid(owner) and int(owner._profile_options.get("high_end",0)) == 2:
+			if _range_guard_cell != cell:
+				_range_guard_cell = cell
+				_range_guard = Vector2i(int(_needs_curve_guard(cell,-1)),int(_needs_curve_guard(cell,1)))
+			rear += _range_guard.x
+			reach = maxi(reach,5+_range_guard.y)
+	var tier := rear*16+reach
+	if cell==last_cell and tier==_budget_tier:
 		_warm_next(cell+reach+1)
 		return
 	last_cell=cell
-	_budget_tier=reach
+	_budget_tier=tier
 	active_segments=0
 	var palm_reach := 2 if low else (3 if _mobile_view else 5)
+	var first := cell-rear
 	for i in tiles.size():
-		var index := cell-2+posmod(i-cell+2,tiles.size())
+		var index := first+posmod(i-first,tiles.size())
 		var tile := tiles[i]
 		if index>cell+reach:
 			tile.hide()
@@ -852,6 +885,24 @@ func advance(station: float,budget: PerformanceManager=null) -> void:
 		for palm: MultiMeshInstance3D in palm_slots[i]:
 			palm.visible = index<=cell+palm_reach and tile.get_meta("coast",false)
 		tile.show()
+
+
+## At the slowest permitted range the road still extends 1300 metres
+## along the centerline. Curved ends can project closer onto the 1200 m
+## Ultra far plane, so reserve the existing spare slot where needed.
+func _needs_curve_guard(cell: int, direction: int) -> bool:
+	var last_index := cell-5 if direction<0 else cell+6
+	var edge := itinerary.frame(float(last_index)*Route.LENGTH)
+	for sample in 5:
+		var eye := itinerary.frame((float(cell)+float(sample)*.25)*Route.LENGTH)
+		var heading := -eye.basis.z*float(direction)
+		var front_depth := (edge.origin-eye.origin).dot(heading)
+		# Consider both carriageway ends, not just the center point. The
+		# extra 36m also covers chase displacement and steering near a rail.
+		front_depth -= 24.0*absf(edge.basis.x.dot(heading))
+		if front_depth < 1236.0:
+			return true
+	return false
 
 
 static func _road_lot_stations(row: Array) -> Vector4:
@@ -958,15 +1009,35 @@ func set_mobile_material(enabled: bool) -> void:
 	east_gardens.set_mobile(enabled or low)
 	for strip_list: Array in decks:
 		strip_list[Deck.Surface.RAMP].cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	# Pool size is fixed regardless of quality. Short facades disappear in
-	# the near field; tall landmarks remain legible down the boulevard.
+	_apply_frontage_visibility(enabled)
 	for slot in tower_slots.size():
 		for node: MeshInstance3D in hotel_slots[slot]:
 			if architecture_profile_changed:
 				_switch_wave3_quality(node,enabled)
-			node.visibility_range_end = (370.0 if low else 550.0) if enabled else 900.0
 			node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		for node: MeshInstance3D in tower_slots[slot]:
 			if architecture_profile_changed:
 				_switch_wave3_quality(node,enabled)
-			node.visibility_range_end = (840.0 if low else 1100.0) if enabled else 1850.0
+
+
+func _apply_frontage_visibility(enabled: bool) -> void:
+	var profile := (0 if low else 1) if enabled else -1
+	var cut := FarFrontage.ranges(profile)
+	if _distance_preview:
+		cut = (Vector2(370,840) if low else Vector2(550,1100)) if enabled else Vector2(900,1850)
+	far_frontage.configure(profile)
+	# Only Forward+ implements Self Fade; limit its translucent interval
+	# to the handoff. Compatibility/Mobile keep opaque shader coverage
+	# and a short hysteresis so parking on a threshold cannot flicker.
+	var native_fade := not enabled and not _distance_preview and RenderingServer.get_current_rendering_method() == "forward_plus"
+	var mode := GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF if native_fade else GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
+	var margin := 0.0 if _distance_preview else (18.0 if native_fade else 8.0)
+	for slot in tower_slots.size():
+		for node: MeshInstance3D in hotel_slots[slot]:
+			node.visibility_range_end = cut.x
+			node.visibility_range_end_margin = margin
+			node.visibility_range_fade_mode = mode
+		for node: MeshInstance3D in tower_slots[slot]:
+			node.visibility_range_end = cut.y
+			node.visibility_range_end_margin = margin
+			node.visibility_range_fade_mode = mode

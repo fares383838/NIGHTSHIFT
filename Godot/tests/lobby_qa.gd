@@ -62,10 +62,8 @@ func _run() -> void:
 	await _click(game.menu.find_child("FixedRoute", true, false))
 	assert(not game.endless_selected)
 	assert(game.ui.pages[0].visible)
-	var start: Button
-	for child in game.ui.pages[0].get_children():
-		if child is Button and child.text.begins_with("PRENDRE"):
-			start = child
+	var start := game.ui.pages[0].find_child("StartSolo",true,false) as Button
+	assert(start != null and start.text.begins_with("LANCER LA COURSE"))
 	await _click(start)
 	assert(game.state == "intro" and not game.lobby_background.active)
 	assert(game.camera.current and game.world.visible)
@@ -77,9 +75,10 @@ func _run() -> void:
 	game._physics_process(1.0 / 60.0)
 	assert(game.station == start_station and game.elapsed == 0.0)
 	var wheel_angle: float = game.dynamics.wheel_angles[0]
-	game._advance_intro(0.4)
-	assert(is_equal_approx(game.station - start_station, 2.0))
-	assert(game.elapsed == 0.0 and is_equal_approx(game.speed * 3.6, 18.0))
+	var intro_speed: float = game.INTRO_SPEED
+	game._advance_intro(.4)
+	assert(is_equal_approx(game.station-start_station,intro_speed*.4))
+	assert(game.elapsed==0.0 and is_equal_approx(game.speed,intro_speed))
 	assert(not is_equal_approx(game.dynamics.wheel_angles[0], wheel_angle))
 	var rolling_position: Vector2 = game.dynamics.position
 	var rolling_velocity: Vector2 = game.dynamics.velocity
@@ -87,9 +86,10 @@ func _run() -> void:
 	assert(game.state == "paused" and not game.ui.intro_overlay.visible)
 	game._resume()
 	assert(game.state == "intro" and game.ui.intro_overlay.visible)
+	var timing_at_skip := _intro_race_elapsed(game,float(game._intro_time))
 	await _click(game.ui.intro_overlay.find_child("SkipIntro", true, false))
-	assert(game.state == "running" and game.hud.visible)
-	assert(not game.ui.intro_overlay.visible and game.elapsed == 0.0)
+	assert(game.state=="running" and game.hud.visible)
+	assert(not game.ui.intro_overlay.visible and is_equal_approx(game.elapsed,timing_at_skip))
 	assert(game.dynamics.position == rolling_position and game.dynamics.velocity == rolling_velocity)
 	_check_high_beams(game)
 	_check_indicators(game)
@@ -99,16 +99,26 @@ func _run() -> void:
 	for mode in range(game.CAMERA_COUNT):
 		game.camera_preference = mode
 		game._start_from_menu()
-		for i in range(161):
-			game._advance_intro(1.0 / 60.0)
+		var initial_station: float = game.station
+		var duration: float = game.INTRO_DURATION
+		# Compare the camera on either side of the actual cut. Sampling
+		# within 2 ms separates continuity from 100 km/h travel distance.
+		const EPSILON := 1.0/600.0
+		var target := duration-EPSILON
+		var played := 0.0
+		while played<target-.000001:
+			var step := minf(1.0/60.0,target-played)
+			game._advance_intro(step)
+			played+=step
 			assert(game.camera.transform.is_finite())
-		assert(game.state == "intro")
-		var near_end: Transform3D = game.camera.transform
-		game._advance_intro(1.0 / 30.0)
-		assert(game.state == "running" and game.elapsed == 0.0)
-		assert(is_equal_approx(game.station, 21.5) and is_equal_approx(game.speed * 3.6, 18.0))
-		assert(game.camera.position.distance_to(near_end.origin) < 0.15)
-		assert(game.camera.basis.get_rotation_quaternion().angle_to(near_end.basis.get_rotation_quaternion()) < 0.02)
+		assert(game.state=="intro")
+		var near_end: Transform3D=game.camera.transform
+		game._advance_intro(EPSILON*2.0)
+		assert(game.state=="running" and is_equal_approx(game.elapsed,_intro_race_elapsed(game,duration)))
+		assert(is_equal_approx(game.station,initial_station+intro_speed*duration))
+		assert(is_equal_approx(game.speed,intro_speed))
+		assert(game.camera.position.distance_to(near_end.origin)<.15)
+		assert(game.camera.basis.get_rotation_quaternion().angle_to(near_end.basis.get_rotation_quaternion())<.02)
 		var chase: Transform3D = game.camera.transform
 		game._follow_camera(1.0 / 60.0, false)
 		assert(game.camera.transform.is_equal_approx(chase))
@@ -123,6 +133,12 @@ func _run() -> void:
 		game._show_menu()
 	print("LOBBY_QA_OK")
 	quit()
+
+
+func _intro_race_elapsed(game, played: float) -> float:
+	# The fixed course grants 13.5 metres of lead-in; the clock counts any
+	# further rolling approach. Free endless laps still launch at zero.
+	return maxf(.0,played-13.5/float(game.INTRO_SPEED)) if game.world.has_finish() else .0
 
 
 func _check_high_beams(game) -> void:
@@ -238,15 +254,32 @@ func _check_night_lighting(game) -> void:
 	var showroom: Node3D = game.lobby_background
 	var race: Node3D = game.world
 	assert(game.camera.environment == null)
-	assert(game.camera.far == 10000.0 and showroom.camera.far == 10000.0)
+	var expected_race_far: float = game.RenderQuality.MOBILE_FAR[game.mobile_profile] \
+			if game.mobile_profile>=0 else game.RenderQuality.RACE_FAR_PC
+	assert(is_equal_approx(game.camera.far,expected_race_far))
+	assert(showroom.camera.transform.is_finite() and is_finite(showroom.camera.far))
+	assert(showroom.camera.near>.0 and showroom.camera.far>=115.0 and showroom.camera.far<=190.0)
+	assert(showroom.camera.far<game.camera.far*.15)
 	var environment: Environment = game.camera.get_world_3d().environment
-	assert(environment != showroom.camera.environment and environment.sky == race._pc_sky)
-	for node_name in ["RoseKey", "VioletRim"]:
+	# Home temporarily leases the game world. On launch it must release
+	# that preview and use the race's day/night sky, never the rooftop sky.
+	assert(not is_instance_valid(showroom._rolling) and not showroom._roof.is_visible_in_tree())
+	assert(environment == race._night_environment.environment and environment != showroom._rooftop_environment)
+	var day_sky: Sky = race._day_sky if race.miami and race.endless else race._legacy_day_sky
+	assert(race._day_active and day_sky != null and environment.sky == day_sky and environment.sky != showroom._rooftop_environment.sky)
+	var day: Dictionary = race._day_state
+	for node_name: String in ["RoseKey", "VioletRim"]:
 		var source := showroom.get_node(node_name) as DirectionalLight3D
 		var light := race.get_node(node_name) as DirectionalLight3D
-		assert(light.light_energy > 0.0 and light.light_energy < source.light_energy)
-		assert(light.basis.is_equal_approx(source.basis))
-		assert(light.is_visible_in_tree() and not source.is_visible_in_tree())
+		var is_key := node_name == "RoseKey"
+		var expected_energy: float = day.key_energy if is_key else day.fill_energy
+		var direction: Vector3 = day.sun_dir if is_key else day.fill_dir
+		# The rooftop relights the garage without leaking into the race:
+		# the two real race lights follow the clock, not showroom intensity.
+		assert(light.basis.is_finite() and source.basis.is_finite() and light != source)
+		assert(is_equal_approx(light.light_energy, expected_energy))
+		assert(light.basis.is_equal_approx(Basis.looking_at(-direction, Vector3.UP)))
+		assert(light.is_visible_in_tree() == (is_key or expected_energy > .01) and not source.is_visible_in_tree())
 	assert((game.player.get_node("WheelFill") as OmniLight3D).is_visible_in_tree())
 	game.set_graphics_preset(0)
 	assert(not race.get_node("RoseKey").shadow_enabled and not showroom.camera.environment.glow_enabled)

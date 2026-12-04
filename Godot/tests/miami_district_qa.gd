@@ -6,6 +6,7 @@ const B = Voyage.B
 var failure := ""
 var foundations := 0
 var piers := 0
+var triangles := {}
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -16,27 +17,29 @@ func check(ok: bool, message: String) -> void:
 
 ## Returns the intersection with the actual streamed surface in slot coordinates.
 func surface_y(deck: Deck, p: Vector3) -> float:
-	var n := deck.widths.size()
 	var a := p + Vector3.UP*30
 	var b := p - Vector3.UP*30
-	for row in Deck.STRIPS:
-		for col in n-1:
-			if deck.mode in [Deck.Surface.LAND,Deck.Surface.QUAY] and col==4:
-				continue
-			var i := row*n+col
-			var v := deck.vertices
-			for tri in [[i,i+n,i+1],[i+1,i+n,i+n+1]]:
-				var hit = Geometry3D.segment_intersects_triangle(a,b,v[tri[0]],v[tri[1]],v[tri[2]])
-				if hit!=null:
-					return hit.y
-	return -INF
+	var key := deck.mesh.get_instance_id()
+	if not triangles.has(key):
+		var ids := PackedInt32Array()
+		for surface in deck.mesh.get_surface_count():
+			ids.append_array(deck.mesh.surface_get_arrays(surface)[Mesh.ARRAY_INDEX])
+		triangles[key] = ids
+	var ids: PackedInt32Array = triangles[key]
+	var v := deck.vertices
+	var highest := -INF
+	for i in range(0,ids.size(),3):
+		var hit = Geometry3D.segment_intersects_triangle(a,b,v[ids[i]],v[ids[i+1]],v[ids[i+2]])
+		if hit != null:
+			highest = maxf(highest,hit.y)
+	return highest
 
 func verify_tile(pool: Voyage, index: int) -> void:
 	var slot := posmod(index,pool.tiles.size())
 	var tile := pool.tiles[slot]
 	var ch := pool.itinerary.chapter(index)
 	var city := ch.x==B.CITY
-	var urban := ch.x in [B.CITY,B.COAST,B.PORT]
+	var expected_lots := 5 if city else (6 if ch.x in [B.COAST,B.PORT] else 0)
 	check(tile.get_meta("index")==index and tile.visible,"unpublished slot %d"%index)
 	check(tile.transform.is_equal_approx(pool.itinerary.anchor(index)),"chunk origin %d"%index)
 	var ground := pool.foundation_slots[slot]
@@ -44,10 +47,13 @@ func verify_tile(pool: Voyage, index: int) -> void:
 	var ramp: Deck = pool.decks[slot][Deck.Surface.RAMP]
 	check(ramp.visible==city,"stale ramp")
 	var order: PackedInt32Array = pool.building_order(index,false)
+	check(order.size() == expected_lots and pool.building_order(index,true).size() == expected_lots,"wrong building pool count %d" % index)
 	for lot in pool.tower_slots[slot].size():
 		var tower: MeshInstance3D = pool.tower_slots[slot][lot]
-		check(tower.visible==urban and tower.get_parent()==tile,"stale tower")
-		if not urban:
+		var occupied: bool = lot < order.size()
+		check(tower.visible==occupied and tower.get_parent()==tile,"stale tower")
+		if not occupied:
+			check(tower.mesh == null and tower.transform.is_equal_approx(Transform3D.IDENTITY),"stale empty tower slot")
 			continue
 		var slab := pool.foundation_transform(slot,lot)
 		var bounds := tower.mesh.get_aabb()
@@ -63,7 +69,7 @@ func verify_tile(pool: Voyage, index: int) -> void:
 	if not city:
 		return
 	# Structural piers are shaped 2.15 x height x 2.00; other instances are kerbs or pads.
-	for n in range(order.size()*2,ground.visible_instance_count):
+	for n in range(pool.tower_slots[slot].size()+pool.hotel_slots[slot].size(),ground.visible_instance_count):
 		var pier := pool.foundation_transform(slot,n)
 		if absf(pier.basis.x.length()-2.15)>.01:
 			continue

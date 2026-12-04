@@ -105,6 +105,9 @@ func lit_jets() -> int:
 	return count
 
 func check_golf_drl(context: String, enabled: bool, audit_binding := false) -> void:
+	check_golf_optics(context,1.0 if enabled else 0.0,audit_binding)
+
+func check_golf_optics(context: String, power: float, audit_binding := false) -> void:
 	if game.CAR_DATA[game.selected].code != "GOLF_R":
 		return
 	var model := game.player_model
@@ -112,11 +115,13 @@ func check_golf_drl(context: String, enabled: bool, audit_binding := false) -> v
 	check(materials.size() == 2, context + " no Golf DRL and projector shader references")
 	if materials.size() != 2:
 		return
-	check(bool(model.get_meta(&"golf_drl_on",false)) == enabled, context + " Golf DRL gate inconsistent")
+	var actual_power := float(model.get_meta(&"golf_drl_power",-1.0))
+	check(is_equal_approx(actual_power,power), context + " Golf DRL gate inconsistent at %.3fs: got %.3f expected %.3f" % [game._intro_time,actual_power,power])
 	for n in 2:
 		var shader_material: ShaderMaterial = materials[n]
-		var expected := ([3.7,2.7][n] as float) if enabled else 0.0
-		check(is_equal_approx(float(shader_material.get_shader_parameter("energy")),expected), context + " actual Golf front optic shader did not follow DRL gate [%d]" % n)
+		var expected := ([3.7,2.7][n] as float) * power
+		var actual := float(shader_material.get_shader_parameter("energy"))
+		check(is_equal_approx(actual,expected), context + " actual Golf front optic [%d] at %.3fs: energy %.3f expected %.3f" % [n,game._intro_time,actual,expected])
 	if audit_binding:
 		var assembly := model.find_child("OptiquesAvantGolf7Phase2",true,false)
 		check(assembly != null, context + " Golf front lamp assembly missing")
@@ -169,11 +174,17 @@ func active_fx(context: String, t: float, mobile: bool) -> void:
 	check(game.vehicle_rig._body.rotation.distance_to(game.vehicle_rig._motion) < .0003, context + " artificial body movement at %.3f" % t)
 
 func cleaned_up(context: String) -> void:
-	check_golf_drl(context,true)
+	# The cinematic still has its original 0/1 cues. As soon as it ends or
+	# is skipped, actual running optics inherit the live ambient phase,
+	# even if the LAN shared rolling launch has not happened yet.
+	var power := roundf(float(game.day_night.sample().lamp)*48.0)/48.0
+	check_golf_optics(context,power)
 	check(game.low_beams.visible and game.high_beams._running_lights and not game.high_beams.enabled and not game.high_beams.visible, context + " low/high running beams not reset")
+	for beam: SpotLight3D in game.low_beams._spots:
+		check(beam.visible == (power > .001) and is_equal_approx(beam.light_energy,game.low_beams._base_beam_energy*power), context + " dipped projector did not adopt current ambient phase")
 	for n in game.high_beams._optics.size():
 		var optic: StandardMaterial3D = game.high_beams._optics[n]
-		check(is_equal_approx(optic.emission_energy_multiplier,game.high_beams._normal_emission[n]), context + " high-beam emission override left in material")
+		check(is_equal_approx(optic.emission_energy_multiplier,game.high_beams._normal_emission[n]*power), context + " high-beam emission override left in material")
 	check(is_zero_approx(game.arcade_feel.flame_time) and is_zero_approx(game.arcade_feel.camera_kick) and lit_jets() == 0, context + " stale flames or camera kick")
 	for n in game.arcade_feel._jets.size():
 		var jet: MeshInstance3D = game.arcade_feel._jets[n]
@@ -187,9 +198,11 @@ func cleaned_up(context: String) -> void:
 	if game.vehicle_rig._golf_rear_lamps:
 		var lights: Lamps = game.vehicle_rig._golf_rear_lamps
 		check(lights._parking and not lights._braking and not lights._reverse and not lights._fog, context + " Golf standard parking state not restored")
-		check(is_equal_approx(float(lights._materials.running.get_shader_parameter("energy")),Lamps.PARKING_ENERGY), context + " Golf normal parking energy not restored")
+		check(is_equal_approx(float(lights._materials.running.get_shader_parameter("energy")),Lamps.PARKING_ENERGY*power), context + " Golf parking energy did not adopt current ambient phase")
 	else:
-		check(is_equal_approx(game.vehicle_rig._brake_glow,Visuals.TAIL_GLOW), context + " non-Golf normal tail energy not restored")
+		check(is_equal_approx(game.vehicle_rig._brake_glow,Visuals.TAIL_GLOW), context + " non-Golf normal tail state not restored")
+		for lens: StandardMaterial3D in game.vehicle_rig._lenses:
+			check(is_equal_approx(lens.emission_energy_multiplier,Visuals.TAIL_GLOW*power*game.vehicle_rig._rear_emission_gain), context + " non-Golf tail material did not adopt current ambient phase")
 
 func finish_camera(context: String, prior: Transform3D, prior_fov: float, expected: int) -> void:
 	var pose := game.player.global_transform.affine_inverse() * game.camera.global_transform

@@ -19,6 +19,10 @@ const VehicleVisuals = preload("res://vehicle_visuals.gd")
 const VehiclePhysics = preload("res://vehicle_physics.gd")
 const ArcadeVehicle = preload("res://arcade_vehicle.gd")
 const RiskScore = preload("res://risk_score.gd")
+const NEAR_REARM_DISTANCE := 5.0
+const NEAR_REARM_TIME := 0.24
+const NEAR_FOV_LIFE := 0.40
+const NearMissAudio = preload("res://near_miss_audio.gd")
 const DriverProgress = preload("res://driver_progress.gd")
 const Pursuit = preload("res://pursuit.gd")
 const PURSUIT_FLASH_COLORS := [Color("#2e70ff"), Color("#ff223e")]
@@ -151,6 +155,16 @@ var lan_traffic := preload("res://lan_traffic.gd").new()
 var traffic_ai := preload("res://traffic_ai.gd").new(LANE)
 var opposing_traffic: Array[Dictionary] = []
 var score := RiskScore.new()
+var near_miss_audio: Node
+var _near_tick_dt := 1.0/60.0
+var _near_speed_from := 0.0
+var _near_speed_to := 0.0
+var _near_frame_sides := 0
+var _near_frame_speed := 0.0
+var _near_frame_gap := INF
+var _near_next_id := 0
+var _near_pulse_a := Vector2(NEAR_FOV_LIFE,0.0)
+var _near_pulse_b := Vector2(NEAR_FOV_LIFE,0.0)
 var pursuit := Pursuit.new()
 var arcade_enabled := true
 var pursuit_enabled := true
@@ -362,6 +376,12 @@ func _physics_process(dt: float) -> void:
 	elif world.miami:
 		world.stream_at(station)
 	var previous_speed := speed
+	_near_speed_from = previous_speed
+	_near_tick_dt = dt
+	_near_frame_sides = 0
+	_near_frame_speed = 0.0
+	_near_frame_gap = INF
+	score.begin_step(dt)
 	var previous_station := station
 	var previous_lateral := lateral
 	_run_crashed = false
@@ -380,6 +400,7 @@ func _physics_process(dt: float) -> void:
 	if station <= 0.001 and road_speed < 0.0:
 		_reset_dynamics(0.0)
 	_resolve_barriers()
+	_near_speed_to = dynamics.velocity.length()
 	elapsed += dt
 	damage_delay = maxf(0, damage_delay - dt)
 	if not _lan_driving:
@@ -406,8 +427,17 @@ func _physics_process(dt: float) -> void:
 		_reset_dynamics(0.0)
 	_sync_dynamics()
 	if _run_crashed:
+		_cancel_near_sweeps()
 		score.collision()
-	score.update(dt, speed)
+	else:
+		_feedback_near_pass()
+	var previous_near_event: int =  score.event_serial
+	score.update(dt, dynamics.velocity.length())
+	if score.event_serial != previous_near_event and score.last_kind in [&"single", &"double"]:
+		if is_instance_valid(near_miss_audio) and sound_enabled:
+			near_miss_audio.play_confirm(score.multiplier(), score.last_kind == &"double")
+		if pursuit_enabled and not _lan_driving:
+			pursuit.register_near_miss(float(score.last_clearance_mm)*0.001,score.last_speed_ms)
 	if world.endless and not _lan_driving:
 		var absolute: float = world.station_origin + station
 		var sector := floori(absolute / World.Route.LENGTH)
@@ -999,6 +1029,8 @@ func _configure_traffic_rendering() -> void:
 
 func set_sound_enabled(on: bool) -> void:
 	sound_enabled = on
+	if is_instance_valid(near_miss_audio):
+		near_miss_audio.set_enabled(on)
 	record.set_value("settings", "sound", on)
 	_save_preferences()
 
@@ -1223,6 +1255,11 @@ func _start(with_intro: bool = false) -> void:
 			car.lane_width = LANE
 			car.physics_spawned = false
 	score.reset()
+	_near_next_id = 0
+	_near_pulse_a = Vector2(NEAR_FOV_LIFE,0.0)
+	_near_pulse_b = _near_pulse_a
+	if is_instance_valid(near_miss_audio):
+		near_miss_audio.reset()
 	pursuit.reset()
 	arcade_feel.reset()
 	_reset_rival_kit()
@@ -1468,6 +1505,8 @@ func _follow_camera(dt: float, snap: bool) -> void:
 	var inside := camera_mode == CAMERA_COCKPIT and not looking_back
 	speed_feel.advance(speed, dynamics.longitudinal_acceleration, dt, snap)
 	var fov_shift := speed_feel.fov_offset(camera_mode)
+	if state == "running":
+		fov_shift += _near_fov(dt) * (0.50 if inside else (0.70 if camera_mode == 1 else 1.0))
 	cockpit.set_active(inside)
 	if looking_back:
 		var base := player.global_position
@@ -1885,8 +1924,7 @@ func _place_traffic(car: Dictionary, at: float, lane_index: int) -> void:
 	car.base_speed = traffic_ai.cruise_speed(lane_index) + float(car.speed_bias)
 	car.speed = car.base_speed
 	car.passed = false
-	car.risk_done = false
-	car.risk_gap = INF
+	_reset_near_pass(car)
 	car.signal_at = 0.0
 	car.move_at = -1.0
 	car.next_check = elapsed + _traffic_profiles.randf_range(0.0, traffic_ai.DECISION_INTERVAL)
@@ -2279,8 +2317,8 @@ func _contact(car: Dictionary, old_at: float, old_x: float, last_at: float, last
 			passed += 1
 			if is_instance_valid(engine_audio):
 				engine_audio.play_passby(end.y, maxf(0.0, road_speed - float(car.speed)), car.get("code", ""), camera_mode == CAMERA_COCKPIT)
-		if not car.get("risk_done", true):
-			_track_close_call(car, start, end, end_gap, extents, other_heading)
+		if car.has("risk_done"):
+			_track_close_call(car, start, end, extents, other_heading, old_at)
 
 
 func _register_run_contact() -> void:
@@ -2291,18 +2329,133 @@ func _register_run_contact() -> void:
 		pursuit.register_contact()
 
 
-func _track_close_call(car: Dictionary, start: Vector2, end: Vector2, end_gap: float, extents: Vector2, other_angle: float) -> void:
-	if minf(absf(start.x), absf(end.x)) < extents.x + 2.0 and minf(absf(start.y), absf(end.y)) < extents.y + RiskScore.MAX_CLEARANCE + 0.3:
+func _reset_near_pass(car: Dictionary) -> void:
+	car.risk_done = false
+	car.risk_armed = false
+	car.risk_gap = INF
+	car.risk_side = 0
+	car.risk_cross = -INF
+	car.risk_first = INF
+	car.risk_last = -INF
+	car.risk_window_first = INF
+	car.risk_window_last = -INF
+	car.risk_window_side = 0
+	car.risk_window_gap = INF
+	car.risk_cross_speed = 0.0
+	car.risk_along = 0.0
+	car.risk_whoosh = false
+	car.risk_rearm_since = -1.0
+
+
+func _track_close_call(car: Dictionary, start: Vector2, end: Vector2, extents: Vector2, other_angle: float, old_at: float) -> void:
+	# The traffic body itself owns the pass state. Its slot is reused on spawn;
+	# a distinct new overtake requires returning behind its entire rear bumper.
+	if bool(car.get("risk_done", false)):
+		if minf(start.x,end.x) > extents.x + NEAR_REARM_DISTANCE:
+			if float(car.get("risk_rearm_since",-1.0)) < 0.0:
+				car.risk_rearm_since = score.now
+			elif score.now - float(car.risk_rearm_since) >= NEAR_REARM_TIME:
+				_reset_near_pass(car)
+		else:
+			car.risk_rearm_since = -1.0
+		return
+	if not bool(car.get("risk_armed",false)):
+		if start.x < extents.x + 0.08:
+			return
+		car.risk_armed = true
+		_near_next_id += 1
+		car.risk_id = _near_next_id
+	if start.x - end.x <= 0.00001 or road_speed <= 0.0:
+		return
+	if start.x > extents.x+0.12 and end.x > extents.x+0.12:
+		return
+
+	var tick_start: float =  score.now-_near_tick_dt
+	if start.x > 0.0 and end.x <= 0.0 and not is_finite(float(car.risk_cross)):
+		var mid := clampf(start.x/(start.x-end.x),0.0,1.0)
+		car.risk_cross = tick_start+mid*_near_tick_dt
+		car.risk_cross_speed = lerpf(_near_speed_from,_near_speed_to,mid)
+		car.risk_along = float(world.station_origin)+lerpf(old_at,float(car.at),mid)
+	# Average traffic is rejected here with two cheap comparisons. Only the near
+	# bracket enters the continuous, oriented flank query.
+	var crosses_center := start.y*end.y <= 0.0
+	var close_lateral := crosses_center or minf(absf(start.y),absf(end.y)) <= extents.y+RiskScore.MAX_CLEARANCE+0.12
+	if start.x >= -extents.x-0.12 and close_lateral and maxf(_near_speed_from,_near_speed_to) > RiskScore.MIN_SPEED_MS:
 		var info: Dictionary = CAR_DATA[selected]
-		var gap := RiskScore.lateral_clearance(start, end, Vector2(float(info.length), float(info.width)) * 0.5,
-				Vector2(float(car.length), float(car.width)) * 0.5, heading_offset, other_angle)
-		car.risk_gap = minf(float(car.risk_gap), gap)
-	if bool(car.passed) and end_gap < -extents.x - 0.8:
+		var side: Vector4 = RiskScore.sample_side(start,end,Vector2(info.length,info.width)*0.5,
+			Vector2(car.length,car.width)*0.5,heading_offset,other_angle)
+		if side.x == -INF:
+			# A sub-4cm trace is rejected for the whole pass, not just
+			# this tick. Real contact is independently resolved above.
+			car.risk_done = true
+			return
+		if is_finite(side.x):
+			var first := tick_start+side.z*_near_tick_dt
+			var last := tick_start+side.w*_near_tick_dt
+			if lerpf(_near_speed_from,_near_speed_to,(side.z+side.w)*.5) > RiskScore.MIN_SPEED_MS:
+				var lane_side := int(side.y)
+				if lane_side == int(car.risk_window_side) and first <= float(car.risk_window_last)+0.00005:
+					car.risk_window_last = last
+					car.risk_window_gap = minf(float(car.risk_window_gap),side.x)
+				else:
+					car.risk_window_first = first
+					car.risk_window_last = last
+					car.risk_window_side = lane_side
+					car.risk_window_gap = side.x
+				# Keep the closest *continuous* interval. A shallow flick
+				# out of the side band cannot bridge two windows for a double.
+				if float(car.risk_window_gap) <= float(car.risk_gap):
+					car.risk_gap = car.risk_window_gap
+					car.risk_side = lane_side
+					car.risk_first = car.risk_window_first
+					car.risk_last = car.risk_window_last
+	if is_finite(float(car.risk_cross)) and float(car.risk_cross_speed) > RiskScore.MIN_SPEED_MS and is_finite(float(car.risk_gap)) and not bool(car.risk_whoosh):
+		car.risk_whoosh = true
+		_near_frame_sides |= 1 if int(car.risk_side)<0 else 2
+		_near_frame_speed = maxf(_near_frame_speed,float(car.risk_cross_speed))
+		_near_frame_gap = minf(_near_frame_gap,float(car.risk_gap))
+	if end.x < -extents.x-0.18:
 		car.risk_done = true
-		if float(car.risk_gap) > 0.0 and float(car.risk_gap) <= RiskScore.MAX_CLEARANCE and road_speed >= 27.0:
-			score.pending.append(float(car.risk_gap))
-			if pursuit_enabled:
-				pursuit.register_near_miss(float(car.risk_gap), road_speed)
+		if is_finite(float(car.risk_cross)) and is_finite(float(car.risk_gap)):
+			score.queue_pass(float(car.risk_gap),int(car.risk_side),float(car.risk_cross),
+				float(car.risk_cross_speed),int(car.risk_id),float(car.risk_along),
+				float(car.risk_first),float(car.risk_last))
+
+
+func _cancel_near_sweeps() -> void:
+	for car in traffic:
+		# Do not lock traffic that's still ahead on approach to a future pass.
+		if bool(car.get("risk_armed",false)) and (is_finite(float(car.get("risk_gap",INF))) or is_finite(float(car.get("risk_cross",-INF)))):
+			car.risk_done = true
+
+
+func _feedback_near_pass() -> void:
+	if _near_frame_sides == 0:
+		return
+	var tightness := 1.0-clampf(_near_frame_gap/RiskScore.MAX_CLEARANCE,0.0,1.0)
+	var amplitude := (1.03+0.86*tightness+0.31*clampf((_near_frame_speed-33.334)/34.0,0.0,1.0))
+	if _near_frame_sides == 3:
+		amplitude *= 1.12
+	var pulse := Vector2(0.0,amplitude)
+	if _near_pulse_a.x >= _near_pulse_b.x:
+		_near_pulse_a = pulse
+	else:
+		_near_pulse_b = pulse
+	if is_instance_valid(near_miss_audio) and sound_enabled:
+		near_miss_audio.play_pass(-1 if (_near_frame_sides & 1)!=0 else 1,_near_frame_speed,score.multiplier())
+		if _near_frame_sides == 3:
+			near_miss_audio.play_pass(1,_near_frame_speed,score.multiplier())
+
+
+func _near_fov(dt: float) -> float:
+	_near_pulse_a.x = minf(_near_pulse_a.x+dt,NEAR_FOV_LIFE)
+	_near_pulse_b.x = minf(_near_pulse_b.x+dt,NEAR_FOV_LIFE)
+	return maxf(_near_fov_envelope(_near_pulse_a),_near_fov_envelope(_near_pulse_b))
+
+
+func _near_fov_envelope(pulse: Vector2) -> float:
+	# Pure FOV change, no extra camera displacement, shake or head bob.
+	return pulse.y*smoothstep(0.0,0.062,pulse.x)*(1.0-smoothstep(0.062,NEAR_FOV_LIFE,pulse.x))
 
 
 func _contact_arms(normal: Vector2, center_offset: Vector2, angle_a: float, angle_b: float,
@@ -2569,6 +2722,8 @@ func _pause() -> void:
 	if state == "intro":
 		_clear_intro_fx()
 	state = "paused"
+	if is_instance_valid(near_miss_audio):
+		near_miss_audio.reset()
 	ui.intro_overlay.hide()
 	_reset_held()
 	_apply_brake_lamps(false)
@@ -2666,6 +2821,9 @@ func _build_audio() -> void:
 		return
 	engine_audio = VehicleAudio.new()
 	add_child(engine_audio)
+	near_miss_audio = NearMissAudio.new()
+	add_child(near_miss_audio)
+	near_miss_audio.set_enabled(sound_enabled)
 	music_player = AudioStreamPlayer.new()
 	music_player.name = "WanganRadio"
 	music_player.volume_db = -13.0

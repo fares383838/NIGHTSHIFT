@@ -78,7 +78,8 @@ func advance(dt: float, previous_at: float, previous_x: float) -> void:
 		if id == 0 or _age > 0.6 or absf(at - float(game.station)) > 900.0:
 			car.mesh.hide()
 			continue
-		var fresh := not bool(car.mesh.visible) or int(car.get("spawn_id", -1)) != id
+		var new_spawn := int(car.get("spawn_id", -1)) != id
+		var fresh := not bool(car.mesh.visible) or new_spawn
 		var predicted := minf(_age, PERIOD * 2.0)
 		var goal_at := at + _packet[k+3] * predicted
 		var goal_x := _packet[k+2] + _packet[k+4] * predicted
@@ -90,9 +91,14 @@ func advance(dt: float, previous_at: float, previous_x: float) -> void:
 			car.speed = _packet[k+3]
 			Driver.reset(car, game.world)
 			car.spawn_id = id
-			car.passed = false
-			car.risk_gap = INF
-			car.risk_done = false
+			if new_spawn or not car.has("risk_done"):
+				car.passed = false
+				game._reset_near_pass(car)
+			else:
+				# A packet outage cannot prove that the car cleared without a
+				# touch. Keep this pass closed until real separation rearms it.
+				car.risk_done = true
+				car.risk_rearm_since = -1.0
 		else:
 			var follow := 1.0 - exp(-dt * 22.0)
 			car.at = lerpf(old_at + _packet[k+3] * dt, goal_at, follow)

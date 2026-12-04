@@ -74,6 +74,48 @@ class WantedMeter extends Control:
 		draw_line(Vector2(0, size.y + 5.0), Vector2(size.x * clampf(ratio, 0.0, 1.0), size.y + 5.0),
 			Color(color, 0.42), 1.0, true)
 
+
+## Bounded CanvasItem overlay: no screen copy, shader or full-screen blur.
+## It never draws over the center 80% of the viewport, HUD or dashboard.
+class ComboTrails extends Control:
+	const ANCHORS := [0.29, 0.42, 0.53, 0.65, 0.71]
+	var strength := 0.0
+	var clock := 0.0
+	var sparse := false
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hide()
+
+	func tick(delta: float, intensity: float, compact: bool) -> void:
+		strength = intensity
+		sparse = compact
+		var active := intensity > 0.001
+		if visible != active:
+			visible = active
+		if active:
+			clock = fmod(clock + maxf(delta, 0.0), 120.0)
+			queue_redraw()
+
+	func _draw() -> void:
+		if strength <= 0.001:
+			return
+		var runs := 3 if sparse else ANCHORS.size()
+		for side in [-1, 1]:
+			for i in runs:
+				var p := fmod(clock * (1.45 + 0.172 * i) + .243 * i + .17 * side + 1.0, 1.0)
+				var age := smoothstep(.06,.21,p)*(1.0-smoothstep(.57,.99,p))
+				var y: float = ANCHORS[i]
+				var x := lerpf(.070,.010,p)
+				var a := Vector2(x, y + (y-.43)*p*.24)
+				var b := Vector2(minf(.104, x+.025+.012*p), lerpf(a.y,.42,.18))
+				var tint := CYAN.lerp(FUCHSIA, .22 if side < 0 else .60)
+				tint.a = strength*age*(.37+.10*(i%3))
+				if side > 0:
+					a.x = 1.0-a.x
+					b.x = 1.0-b.x
+				draw_line(a*size,b*size,tint, 1.05 if sparse else 1.55, true)
+
 var ui
 var game
 var _distance: Label
@@ -86,8 +128,19 @@ var _event: Control
 var _event_title: Label
 var _event_tween: Tween
 var _score_tween: Tween
-var _last_calls := 0
 var _last_slaloms := 0
+var _last_risk_serial := -1
+var _combo_active := false
+var _risk_toast: Control
+var _risk_panel: Panel
+var _risk_panel_style: StyleBoxFlat
+var _risk_accent: ColorRect
+var _risk_title: Label
+var _risk_detail: Label
+var _risk_countdown: Label
+var _risk_toast_tween: Tween
+var _risk_life := 0.0
+var _edge_trails: ComboTrails
 var _score_value := 0.0
 var _speed_value := 0.0
 var _event_life := 0.0
@@ -105,11 +158,16 @@ func build(controller) -> void:
 	shade.mode = "hud"
 	game.hud.add_child(shade)
 	ui._full(shade)
+	_edge_trails = ComboTrails.new()
+	_edge_trails.name = "NearMissEdgeTrails"
+	game.hud.add_child(_edge_trails)
+	ui._full(_edge_trails)
 	_build_route()
 	_build_score()
 	_build_wanted()
 	_build_duel()
 	_build_event()
+	_build_near_miss()
 	_build_tachometer()
 	_build_actions()
 	_build_help()
@@ -159,9 +217,14 @@ func _build_score() -> void:
 	ui.score_label = ui._label("0", 43, WHITE, true)
 	group.add_child(ui.score_label)
 	ui._pin(ui.score_label, Control.PRESET_TOP_LEFT, Rect2(-2, 19, 220, 54))
-	_combo = ui._label("×1.00", 25, CYAN, true)
+	_combo = ui._label("×1", 25, MUTED, true)
 	group.add_child(_combo)
-	ui._pin(_combo, Control.PRESET_TOP_LEFT, Rect2(213, 33, 96, 30))
+	_combo.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ui._pin(_combo, Control.PRESET_TOP_LEFT, Rect2(159, 33, 148, 32))
+	_risk_countdown = ui._label("", 12, MUTED)
+	_risk_countdown.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	group.add_child(_risk_countdown)
+	ui._pin(_risk_countdown, Control.PRESET_TOP_LEFT, Rect2(209, 12, 96, 21))
 	_combo_bar = _bar(CYAN, 3)
 	group.add_child(_combo_bar)
 	ui._pin(_combo_bar, Control.PRESET_TOP_LEFT, Rect2(1, 79, 290, 3))
@@ -239,6 +302,56 @@ func _build_event() -> void:
 	ui._pin(ui.event_label, Control.PRESET_TOP_LEFT, Rect2(0, 22, 352, 40))
 	_event.hide()
 	ui.event_label.hide()
+
+
+func _build_near_miss() -> void:
+	_risk_toast = ui._control()
+	_risk_toast.name = "NearMissEvent"
+	game.hud.add_child(_risk_toast)
+	_risk_panel = Panel.new()
+	_risk_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_risk_panel_style = ui._style(Color("#0c1421dd"), Color("#85b8c653"), 1, 8)
+	_risk_panel.add_theme_stylebox_override("panel", _risk_panel_style)
+	_risk_toast.add_child(_risk_panel)
+	ui._full(_risk_panel)
+	_risk_accent = ColorRect.new()
+	_risk_accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_risk_toast.add_child(_risk_accent)
+	_risk_title = ui._label("", 31, WHITE, true)
+	_risk_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_risk_title.clip_text = true
+	_risk_toast.add_child(_risk_title)
+	_risk_detail = ui._label("", 13, CYAN)
+	_risk_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_risk_detail.clip_text = true
+	_risk_toast.add_child(_risk_detail)
+	game.hud.resized.connect(_layout_near_miss)
+	_layout_near_miss()
+	_risk_toast.hide()
+
+
+func _layout_near_miss() -> void:
+	if not is_instance_valid(_risk_toast):
+		return
+	var screen: Vector2 = game.hud.size
+	if screen.x < 140.0:
+		screen = game.hud.get_viewport_rect().size
+	var compact := screen.x < 600.0 or screen.x < screen.y
+	var width := minf(402.0, maxf(160.0,screen.x-30.0))
+	# Existing slalom notice owns y=143..211 and pursuit/rival bars are above.
+	# In the rare overlap keep both notices, with Near-Miss just underneath.
+	var top := 216.0 if _event.visible else (159.0 if compact else 149.0)
+	if screen.y > 0.0 and screen.y < 460.0:
+		top = minf(top, maxf(100.0, screen.y-77.0))
+	ui._pin(_risk_toast, Control.PRESET_CENTER_TOP, Rect2(-width*.5, top, width, 69))
+	ui._pin(_risk_accent, Control.PRESET_TOP_LEFT, Rect2(2, 8, 3, 52))
+	ui._pin(_risk_title, Control.PRESET_TOP_LEFT, Rect2(10, 4, width-20.0, 40))
+	ui._pin(_risk_detail, Control.PRESET_TOP_LEFT, Rect2(10, 41, width-20.0, 19))
+	var font := _risk_title.get_theme_font("font")
+	var font_size := 27 if compact else 33
+	while font_size > 14 and font.get_string_size(_risk_title.text,HORIZONTAL_ALIGNMENT_LEFT,-1.0,font_size).x > width-23.0:
+		font_size -= 1
+	_risk_title.add_theme_font_size_override("font_size",font_size)
 
 
 func _build_tachometer() -> void:
@@ -339,6 +452,7 @@ func set_touch_mode(enabled: bool) -> void:
 	var clearance := 106.0 if enabled else 20.0
 	ui._pin(ui.instrument, Control.PRESET_BOTTOM_RIGHT, Rect2(-268, -clearance - 221, 238, 221))
 	ui._pin(_score_group, Control.PRESET_BOTTOM_LEFT, Rect2(30, -227 if enabled else -199, 310, 122))
+	_layout_near_miss()
 
 
 func _bar(color: Color, height: float) -> ProgressBar:
@@ -354,7 +468,13 @@ func _bar(color: Color, height: float) -> ProgressBar:
 func reset_run() -> void:
 	_speed_value = float(game.speed) * 3.6
 	_score_value = float(game.score.total)
-	_last_calls = int(game.score.close_calls)
+	var stamp: Variant = game.score.get("event_serial")
+	_last_risk_serial = int(stamp) if stamp != null else -1
+	_risk_life = 0.0
+	_risk_toast.hide()
+	_edge_trails.tick(0.0, 0.0, false)
+	if _risk_toast_tween and _risk_toast_tween.is_valid():
+		_risk_toast_tween.kill()
 	_last_slaloms = int(game.get("slalom_count")) if game.get("slalom_count") != null else 0
 	_event_life = 0.0
 	_event.hide()
@@ -390,8 +510,29 @@ func advance(delta: float) -> void:
 		_event.modulate.a = minf(1.0, _event_life / 0.32)
 		if _event_life <= 0.0:
 			_event.hide()
+			_layout_near_miss()
+	_risk_life = move_toward(_risk_life, 0.0, delta)
+	if _risk_toast.visible:
+		_risk_toast.modulate.a = minf(1.0, _risk_life / 0.33)
+		if _risk_life <= 0.0:
+			_risk_toast.hide()
+	_update_edge_trails(delta, speed_target)
 	refresh_gauges()
 	refresh_risk()
+
+
+func _update_edge_trails(delta: float, speed_kmh: float) -> void:
+	var compact: bool = game.using_touch or int(game.mobile_profile) >= 0
+	var viewport: Vector2 = game.hud.get_viewport_rect().size
+	var blocked: bool = game.state != "running" or not game.arcade_enabled or game.looking_back or int(game.camera_mode) == game.CAMERA_COCKPIT or viewport.y > viewport.x
+	var gain := 0.0
+	if not blocked and game.score.streak > 0 and game.score.combo_left > 0.0 and speed_kmh > 195.0:
+		var ratio := clampf(float(game.score.combo_left)/maxf(float(game.score.COMBO_WINDOW),.01),0.0,1.0)
+		var pulse := .72 + .28*ratio
+		gain = smoothstep(195.0,275.0,speed_kmh)*pulse*(.13 if compact else .23)
+		# Normal speed FX already start at 240 km/h. Avoid stacking opacity.
+		gain *= 1.0-.33*smoothstep(240.0,300.0,speed_kmh)
+	_edge_trails.tick(delta,gain,compact)
 
 
 func refresh_gauges() -> void:
@@ -414,18 +555,24 @@ func refresh_risk() -> void:
 	var slaloms := int(game.get("slalom_count")) if game.get("slalom_count") != null else 0
 	var calls: int = game.score.close_calls
 	_run_stats.text = "%02d FRÔLEMENTS   ·   %02d SLALOMS   ·   %02d PASSÉS" % [calls, slaloms, int(game.passed)]
-	_combo.text = "×%.2f" % game.score.multiplier()
-	_combo.modulate = Color.WHITE if game.score.streak > 0 else Color("#83959e")
-	_combo_bar.value = float(game.score.combo_left) / game.score.COMBO_WINDOW * 100.0
-	if calls < _last_calls or slaloms < _last_slaloms:
+	var was_active := _combo_active
+	var active: bool = game.score.streak > 0 and game.score.combo_left > 0.0
+	_combo.text = _combo_text(float(game.score.multiplier())) if active else "×1"
+	if active != _combo_active:
+		_combo_active = active
+		_combo.add_theme_color_override("font_color", CYAN if active else MUTED)
+	_risk_countdown.text = ("%.1f S" % float(game.score.combo_left)).replace(".", ",") if active else ""
+	var ratio := clampf(float(game.score.combo_left) / maxf(float(game.score.COMBO_WINDOW),.01),0.0,1.0)
+	_combo_bar.value = ratio * 100.0
+	_combo_bar.modulate = CYAN.lerp(Color("#ffcf82"),1.0-smoothstep(.0,.32,ratio)) if active else Color.WHITE
+	if slaloms < _last_slaloms:
 		_event.hide()
 		_event_life = 0.0
-	if calls > _last_calls:
-		_pop_event("FRÔLEMENT", "+%d   ·   %d mm" % [int(game.score.last_award), int(game.score.last_clearance_mm)], FUCHSIA)
 	elif slaloms > _last_slaloms:
 		_pop_event("SLALOM HAUTE VITESSE", "%d ENCHAÎNÉS" % slaloms, CYAN)
-	_last_calls = calls
+		_layout_near_miss()
 	_last_slaloms = slaloms
+	_receive_near_miss(was_active)
 	var level: int = clampi(game.pursuit.level, 0, 4)
 	_wanted.visible = level > 0
 	ui.alert_label.visible = level > 0
@@ -451,6 +598,73 @@ func refresh_risk() -> void:
 		_wanted_meter.queue_redraw()
 
 
+func _combo_text(multiplier: float) -> String:
+	if absf(multiplier-float(roundi(multiplier))) < .005:
+		return "COMBO ×%d" % roundi(multiplier)
+	return "COMBO ×%s" % ("%.2f" % multiplier).replace(".", ",")
+
+
+func _receive_near_miss(was_active: bool) -> void:
+	# Both physics refresh and process advance can call this on the same frame.
+	# The score owns the serial; no awards or smoothing deduced from total.
+	var stamp: Variant = game.score.get("event_serial")
+	if stamp == null:
+		return
+	var serial := int(stamp)
+	if serial == _last_risk_serial:
+		return
+	var prior := _last_risk_serial
+	_last_risk_serial = serial
+	if serial < prior or game.state != "running" or not game.arcade_enabled:
+		_risk_life = 0.0
+		_risk_toast.hide()
+		return
+	var kind := StringName(game.score.get("last_kind"))
+	match kind:
+		&"single", &"double":
+			var award := int(game.score.last_award)
+			if award <= 0:
+				return
+			var heading := "DOUBLE FRÔLEMENT !" if kind == &"double" else "FRÔLEMENT !"
+			var combo := _combo_text(float(game.score.multiplier()))
+			var clearance := int(game.score.last_clearance_mm)
+			var detail := "ÉCART %d MM   ·   %s" % [clearance,combo] if clearance >= 0 else combo
+			var tint := Color("#ffd086") if kind == &"double" else FUCHSIA
+			_show_near_miss("+%s %s" % [_format_score(award),heading],detail,tint,1.68 if kind == &"double" else 1.49)
+			_flash_score(tint)
+		&"collision":
+			if was_active:
+				_show_near_miss("COMBO CASSÉ","CONTACT   ·   MULTIPLICATEUR ×1",RED,1.25)
+		&"expired":
+			_show_near_miss("COMBO EXPIRÉ","TEMPS ÉCOULÉ   ·   MULTIPLICATEUR ×1",MUTED,1.20)
+
+
+func _show_near_miss(title: String, detail: String, accent: Color, life: float) -> void:
+	_risk_title.text = title
+	_risk_detail.text = detail
+	_risk_detail.add_theme_color_override("font_color",Color.WHITE.lerp(accent,.70))
+	_risk_accent.color = accent
+	_risk_panel_style.border_color = Color(accent,.42)
+	_risk_life = life
+	_layout_near_miss()
+	_risk_toast.show()
+	_risk_toast.modulate.a = 1.0
+	if _risk_toast_tween and _risk_toast_tween.is_valid():
+		_risk_toast_tween.kill()
+	_risk_toast.pivot_offset = _risk_toast.size*.5
+	_risk_toast.scale = Vector2(.95,.95)
+	_risk_toast_tween = _risk_toast.create_tween()
+	_risk_toast_tween.tween_property(_risk_toast,"scale",Vector2.ONE,.18).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+
+
+func _flash_score(accent: Color) -> void:
+	ui.score_label.modulate = accent
+	if _score_tween and _score_tween.is_valid():
+		_score_tween.kill()
+	_score_tween = ui.score_label.create_tween()
+	_score_tween.tween_property(ui.score_label, "modulate", Color.WHITE, 0.46)
+
+
 func _pop_event(title: String, value: String, accent: Color) -> void:
 	_event_title.text = title
 	_event_title.add_theme_color_override("font_color", accent)
@@ -465,11 +679,7 @@ func _pop_event(title: String, value: String, accent: Color) -> void:
 	_event.scale = Vector2(0.94, 0.94)
 	_event_tween = _event.create_tween()
 	_event_tween.tween_property(_event, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
-	ui.score_label.modulate = accent
-	if _score_tween and _score_tween.is_valid():
-		_score_tween.kill()
-	_score_tween = ui.score_label.create_tween()
-	_score_tween.tween_property(ui.score_label, "modulate", Color.WHITE, 0.46)
+	_flash_score(accent)
 
 
 func _format_score(value: int) -> String:

@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://nightshift_scene_lighting.gdshaderinc"
 varying vec3 pigment;
 uniform float roughness : hint_range(0.0,1.0) = 0.8;
 uniform float metalness : hint_range(0.0,1.0) = 0.0;
@@ -12,5 +13,5 @@ void fragment() {
     ROUGHNESS = clamp(roughness + variation, 0.26, 0.98);
     METALLIC = metalness;
     SPECULAR = 0.26;
-    EMISSION = emitted * pigment;
+    EMISSION = emitted * pigment * decorative_lighting();
 }

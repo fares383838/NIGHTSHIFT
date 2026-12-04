@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/buildings/miami_wave2/golden_hour_rooftop.res" id="1_ud7tf"]
+
+[node name="GoldenHourRooftop" type="MeshInstance3D" unique_id=235114524]
+mesh = ExtResource("1_ud7tf")

@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/buildings/miami_wave2/prismatica_nightclub.res" id="1_4q0i3"]
+
+[node name="PrismaticaNightclub" type="MeshInstance3D" unique_id=1130170603]
+mesh = ExtResource("1_4q0i3")

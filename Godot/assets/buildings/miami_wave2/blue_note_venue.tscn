@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/buildings/miami_wave2/blue_note_venue.res" id="1_dwme3"]
+
+[node name="BlueNoteVenue" type="MeshInstance3D" unique_id=906543328]
+mesh = ExtResource("1_dwme3")

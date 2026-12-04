@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/buildings/miami_wave2/biscayne_lantern.res" id="1_mesh"]
+
+[node name="BiscayneLantern" type="MeshInstance3D"]
+mesh = ExtResource("1_mesh")

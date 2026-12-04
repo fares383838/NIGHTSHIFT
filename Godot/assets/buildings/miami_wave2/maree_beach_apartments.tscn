@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/buildings/miami_wave2/maree_beach_apartments.res" id="1"]
+
+[node name="MareeBeachApartments" type="MeshInstance3D"]
+mesh = ExtResource("1")

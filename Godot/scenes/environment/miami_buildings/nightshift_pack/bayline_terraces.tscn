@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_buildings/nightshift_pack/bayline_terraces.res" id="1_xit3u"]
+
+[node name="BaylineTerraces" type="MeshInstance3D" unique_id=1038325588]
+mesh = ExtResource("1_xit3u")

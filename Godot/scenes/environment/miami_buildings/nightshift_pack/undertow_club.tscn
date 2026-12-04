@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_buildings/nightshift_pack/undertow_club.res" id="1_l10ie"]
+
+[node name="UndertowClub" type="MeshInstance3D" unique_id=111441291]
+mesh = ExtResource("1_l10ie")

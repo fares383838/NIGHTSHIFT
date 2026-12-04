@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_buildings/nightshift_pack/signal_yard.res" id="1_dpl4b"]
+
+[node name="SignalYard" type="MeshInstance3D" unique_id=1780342189]
+mesh = ExtResource("1_dpl4b")

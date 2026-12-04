@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_buildings/nightshift_pack/gilt_sail.res" id="1_mesh"]
+
+[node name="GiltSail" type="MeshInstance3D"]
+mesh = ExtResource("1_mesh")

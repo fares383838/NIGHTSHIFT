@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_buildings/nightshift_pack/lavender_tide_hotel.res" id="1"]
+
+[node name="LavenderTideHotel" type="MeshInstance3D"]
+mesh = ExtResource("1")

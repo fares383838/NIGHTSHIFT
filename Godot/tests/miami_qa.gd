@@ -35,8 +35,12 @@ func run() -> void:
 			assert(pool.visible and pool.finish.visible != infinite)
 			verify_palms(pool)
 			var env: Environment = game.world.get_world_3d().environment
-			assert(env.tonemap_mode == Environment.TONE_MAPPER_ACES)
-			assert(env.glow_hdr_threshold >= 1.8 and env.glow_intensity <= 0.2)
+			var mobile := game.mobile_profile>=0 or RenderingServer.get_current_rendering_method()=="mobile"
+			var desktop_voyage := infinite and not mobile
+			assert(env.tonemap_mode == (Environment.TONE_MAPPER_AGX if desktop_voyage else Environment.TONE_MAPPER_ACES))
+			var expected_glow := (1.40 if game.world._miami_native_fx else 1.51) if desktop_voyage and env.glow_enabled else 1.85
+			assert(is_equal_approx(env.glow_hdr_threshold,expected_glow))
+			assert(env.glow_intensity<=(.33 if desktop_voyage else .20))
 			assert(game.world._night_key.light_specular < 0.25)
 			if index == 0:
 				verify_streetscape(pool)
@@ -87,7 +91,11 @@ func run() -> void:
 				game._physics_process(1./60.)
 				assert(game.state=="finished")
 			game._show_menu()
-			assert(not game.world.miami and not game.world.endless and game.world.route_length<3500)
+			# Home now leases the real selected course for its rolling backdrop.
+			# It must restore Miami preview, not the pre-.23 fixed Wangan world.
+			assert(game.state=="menu" and game.miami_selected and game.world.miami and game.world.endless)
+			assert(game.lobby_background._rolling and game.lobby_background._rolling.active)
+			assert(not game.player.is_visible_in_tree() and game.lobby_background.camera.is_current())
 			index+=1
 		print("MIAMI_DRIVE_OK ",car)
 	game.toggle_course()
@@ -144,7 +152,7 @@ func verify_coastal_returns(pool: Node3D) -> void:
 			continue
 		if not recent.is_empty() and index > previous + 1:
 			boundary_count += 1
-		assert(order.size() == 6)
+		assert(order.size() == (5 if biome==pool.B.CITY else 6))
 		for model in order:
 			assert(model not in recent)
 			recent.append(model)

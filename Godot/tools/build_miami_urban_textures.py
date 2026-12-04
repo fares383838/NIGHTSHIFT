@@ -13,7 +13,7 @@ from scipy.ndimage import gaussian_filter, map_coordinates
 N = 384
 RNG = np.random.default_rng(22064017)
 X, Y = np.meshgrid(np.arange(N, dtype=np.float32), np.arange(N, dtype=np.float32))
-SPECS = (('asphalt',1.80), ('cement',2.18), ('turf',1.62), ('granite',1.96))
+SPECS = (('asphalt',1.80), ('cement',2.18), ('turf',.86), ('granite',1.96))
 
 def grid(n):
     source = RNG.uniform(-1, 1, (n,n)).astype(np.float32)
@@ -78,7 +78,6 @@ def turf_blades():
     visible=np.zeros((N,N),np.float32)
     albedo=np.zeros((N,N),np.float32)
     height=np.zeros((N,N),np.float32)
-    dryness=np.zeros((N,N),np.float32)
     for k in range(count):
         xx=xs[k]; yy=ys[k]; length=lengths[k]; angle=theta[k]
         wi=width[k]; hi=rank[k]
@@ -99,24 +98,34 @@ def turf_blades():
         pigment+=.12*np.maximum(0,1-dist*1.35)
         albedo[j,i]=albedo[j,i]*(1-a)+pigment*a
         height[j,i]=height[j,i]*(1-a)+a*np.clip(along,.08,.91)*hi
-        dryness[j,i]=dryness[j,i]*(1-a) + a*(1.0 if brights[k]<.19 else 0.0)
         visible[j,i]=np.maximum(occupied,hi*a)
-    return albedo, height, dryness
+    return albedo, height
 
 def tile_turf():
-    leaf, moss, dry = turf_blades()
-    terrain=grid(5)*.47+grid(10)*.29+grid(28)*.16+grid(62)*.116
-    dirt=np.clip((terrain+.23)*1.15,0,1)
-    warm=np.clip(grid(8)*.72+.35,0,1)*.52+dry*.6
-    # Green warm variation still contains darker humus, dried ochre tips,
-    # and pale blades outside the camera's resolving footprint.
-    rich=np.array([.098,.170,.066])+leaf[...,None]*np.array([.220,.325,.153])
-    straw=np.array([.229,.223,.126])+leaf[...,None]*np.array([.245,.273,.137])
-    color=rich*(1-warm[...,None])+straw*warm[...,None]
-    color+= (dirt[...,None]-.25)*np.array([.086,.072,.044])
-    color+= grain(.81)[...,None]*.018
-    relief=.0037*moss+.0021*terrain+.00085*grain(1.1)
-    rough = .96-.11*leaf+.025*terrain-.032*dry
+    # Tightly cut, fully green lawn. Restrict changes to blade and tuft scale,
+    # avoid any soil/dry-brown masks or low spatial frequency blotches.
+    global RNG
+    prior_rng = RNG
+    RNG = np.random.default_rng(74620831)
+    leaf, moss = turf_blades()
+    tip = np.clip((leaf-.42)*2.9,-1,1)
+    tuft = np.clip(grid(24)*.72 + grid(51)*.28,-1,1)
+    detail = np.clip(grain(.74),-2.0,2.0)
+    # Centre is #26512B in sRGB; the fine variations stay within fresh
+    # emerald/meadow greens instead of pushing toward yellow at the tips.
+    color = np.array([38.,81.,43.])/255. + tip[...,None]*np.array([7.,13.,8.])/255.
+    color += (tuft*4.10+detail*.96)[...,None]*np.array([.72,1.58,.85])/255.
+    relief = .00160*moss + .00018*detail + .00020*tuft
+    rough = np.clip(.887-.024*tip+.006*tuft,.85,.92)
+    RNG = prior_rng
+    # Advance the historical shared stream by the original turf builder's
+    # draw counts so a full bake does not change the unrelated granite.
+    for _ in range(7):
+        RNG.uniform(0, 1, 62000)
+    for n in (5,10,28,62,8):
+        RNG.uniform(0,1,(n,n))
+    for _ in range(2):
+        RNG.standard_normal((N,N))
     return color, relief, rough
 
 def tile_granite():
@@ -152,8 +161,12 @@ def pack(out, name, metres, builder):
 if __name__ == '__main__':
     args=argparse.ArgumentParser()
     args.add_argument('out',type=Path)
-    p=args.parse_args().out
+    args.add_argument("--only-turf",action="store_true",help="Re-bake only the turf layer.")
+    options=args.parse_args()
+    p=options.out
     p.mkdir(parents=True,exist_ok=True)
     for (name,metres),builder in zip(SPECS,(tile_asphalt,tile_cement,tile_turf,tile_granite)):
+        if options.only_turf and name != "turf":
+            continue
         pack(p,name,metres,builder)
         print(name,metres,flush=True)

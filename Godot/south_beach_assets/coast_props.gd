@@ -109,6 +109,15 @@ static func _prepare_materials() -> void:
 	if not _materials.is_empty():
 		return
 	for i in Surface.size():
+		if i == Surface.LENS:
+			var lens := ShaderMaterial.new()
+			lens.resource_name = "YachtLenses"
+			lens.shader = preload("res://nightshift_scenery_lens.gdshader")
+			lens.set_shader_parameter("albedo_scale", 0.43)
+			lens.set_shader_parameter("energy_srgb", 0.83)
+			lens.set_shader_parameter("energy_linear", 1.18)
+			_materials.append(lens)
+			continue
 		var mat := StandardMaterial3D.new()
 		mat.resource_name = ["PalmBark","PalmLeaf","YachtTopside","YachtDeck","YachtGlass","YachtLenses"][i]
 		mat.vertex_color_use_as_albedo = true
@@ -117,9 +126,6 @@ static func _prepare_materials() -> void:
 		mat.metallic = .10 if i == Surface.HULL else (.26 if i == Surface.GLAZE else .0)
 		if i == Surface.LEAF:
 			mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		elif i == Surface.LENS:
-			# Baked warm lenses, not dynamic OmniLights.
-			mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_materials.append(mat)
 
 

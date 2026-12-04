@@ -195,9 +195,10 @@ static func _setup_materials() -> void:
 	leaf.backlight = Color(.21,.32,.15)
 	var neon := ShaderMaterial.new()
 	neon.resource_name = "Warm globe & Miami neon"
-	var shader := Shader.new()
-	shader.code = "shader_type spatial; void fragment(){ ALBEDO=COLOR.rgb*.48; EMISSION=COLOR.rgb*(OUTPUT_IS_SRGB ? 1.12 : 1.48); ROUGHNESS=.49; }"
-	neon.shader = shader
+	neon.shader = preload("res://nightshift_scenery_lens.gdshader")
+	neon.set_shader_parameter("albedo_scale", 0.48)
+	neon.set_shader_parameter("energy_srgb", 1.12)
+	neon.set_shader_parameter("energy_linear", 1.48)
 	var fabric := StandardMaterial3D.new()
 	fabric.resource_name = "Coastal nylon & canvas"
 	fabric.vertex_color_use_as_albedo = true

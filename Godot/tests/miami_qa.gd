@@ -132,20 +132,25 @@ func verify_streetscape(pool: Node3D) -> void:
 		assert(pool.tiles[0].get_child(layer+1).multimesh.instance_count > 0)
 
 func verify_coastal_returns(pool: Node3D) -> void:
-	var previous := -1
+	# History persists over water-only chunks, not just within a single chapter.
+	var recent := []
+	var previous := -1000
 	var boundary_count := 0
-	var last_id := -1
 	for index in range(-80, 161):
-		if pool.itinerary.chapter(index).x != pool.B.COAST:
+		var biome: int = pool.itinerary.chapter(index).x
+		var order: PackedInt32Array = pool.building_order(index, true)
+		if biome not in [pool.B.COAST,pool.B.PORT,pool.B.CITY]:
+			assert(order.is_empty())
 			continue
-		var order: PackedInt32Array = pool._street_order(index)
-		assert(last_id != order[0])
-		if last_id >= 0:
-			assert(pool._previous_coast_index(index) == previous)
-			if index > previous + 1:
-				boundary_count += 1
+		if not recent.is_empty() and index > previous + 1:
+			boundary_count += 1
+		assert(order.size() == 6)
+		for model in order:
+			assert(model not in recent)
+			recent.append(model)
+			if recent.size() > 3:
+				recent.pop_front()
 		previous = index
-		last_id = order[-1]
 	assert(boundary_count >= 5)
 
 func verify_palms(pool: Node3D) -> void:

@@ -43,13 +43,13 @@ func verify_tile(pool: Voyage, index: int) -> void:
 	var land: Deck = pool.decks[slot][Deck.Surface.QUAY if city else Deck.Surface.LAND]
 	var ramp: Deck = pool.decks[slot][Deck.Surface.RAMP]
 	check(ramp.visible==city,"stale ramp")
-	var order := pool.tower_order(index) if urban else PackedInt32Array()
-	for lot in pool.TOWERS.size():
-		var tower: MeshInstance3D = pool.tower_slots[slot][order[lot] if urban else lot]
+	var order: PackedInt32Array = pool.building_order(index,false)
+	for lot in pool.tower_slots[slot].size():
+		var tower: MeshInstance3D = pool.tower_slots[slot][lot]
 		check(tower.visible==urban and tower.get_parent()==tile,"stale tower")
 		if not urban:
 			continue
-		var slab := ground.get_instance_transform(lot)
+		var slab := pool.foundation_transform(slot,lot)
 		var bounds := tower.mesh.get_aabb()
 		for x: float in [bounds.position.x,bounds.end.x]:
 			for z: float in [bounds.position.z,bounds.end.z]:
@@ -63,8 +63,8 @@ func verify_tile(pool: Voyage, index: int) -> void:
 	if not city:
 		return
 	# Structural piers are shaped 2.15 x height x 2.00; other instances are kerbs or pads.
-	for n in range(order.size(),ground.visible_instance_count):
-		var pier := ground.get_instance_transform(n)
+	for n in range(order.size()*2,ground.visible_instance_count):
+		var pier := pool.foundation_transform(slot,n)
 		if absf(pier.basis.x.length()-2.15)>.01:
 			continue
 		var base := pier*Vector3(0,-.5,0)
@@ -104,7 +104,7 @@ func run() -> void:
 		sectors[kind]=true
 		verify_tile(pool,index)
 		if kind in [B.CITY,B.COAST,B.PORT]:
-			var order := pool.tower_order(index)
+			var order: PackedInt32Array = pool.building_order(index,false)
 			check(order[0]!=last,"adjacent towers repeated")
 			last=order[-1]
 		if not failure.is_empty():

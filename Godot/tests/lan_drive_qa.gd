@@ -44,13 +44,14 @@ func _run() -> void:
 			fingerprint.append(journey.chapter(i).x*8+journey.variant(i))
 			fingerprint.append(roundi(journey.frame(i*260.).origin.x*100.))
 			if journey.chapter(i).x in [journey.Biome.COAST,journey.Biome.CITY,journey.Biome.PORT]:
-				fingerprint.append_array(game.world.segment_pool.tower_order(i))
-			if journey.chapter(i).x == journey.Biome.COAST:
-				fingerprint.append_array(game.world.segment_pool._street_order(i))
+				fingerprint.append_array(game.world.segment_pool.building_order(i,false))
+				fingerprint.append_array(game.world.segment_pool.building_order(i,true))
 		for tower: MeshInstance3D in game.world.segment_pool.tower_slots[0]:
+			fingerprint.append(hash(tower.mesh.resource_path))
 			fingerprint.append(roundi(tower.position.x*1000))
 			fingerprint.append(roundi(tower.scale.y*1000))
 		for model: MeshInstance3D in game.world.segment_pool.hotel_slots[0]:
+			fingerprint.append(hash(model.mesh.resource_path))
 			fingerprint.append(roundi(model.position.x * 1000))
 			fingerprint.append(roundi(model.position.z * 1000))
 		print("MIAMI_LAN seed=",game.lan.route_seed," route=",hash(fingerprint))

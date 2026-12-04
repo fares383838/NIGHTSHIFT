@@ -13,7 +13,7 @@ const int URBAN_STONE = 3;
 float urban_repeat(int kind) {
 	if (kind == URBAN_ASPHALT) { return 1.80; }
 	if (kind == URBAN_CEMENT) { return 2.18; }
-	if (kind == URBAN_TURF) { return 1.62; }
+	if (kind == URBAN_TURF) { return .86; }
 	return 1.96;
 }
 
@@ -30,8 +30,8 @@ float urban_macro(vec2 p) {
 
 vec2 urban_turf_coordinates(vec2 p) {
 	// Full tile still repeats seamlessly, with subtle metre-scale distortion
-	// suppressing an obvious stamped turf patch every metre and a half.
-	return p+vec2(.31*sin(p.y*.322+p.x*.173),.27*sin(p.x*.299-p.y*.193));
+	// suppressing perception of the fine blade tile without adding blotches.
+	return p+vec2(.24*sin(p.y*.322+p.x*.173),.20*sin(p.x*.299-p.y*.193));
 }
 
 float urban_footprint(vec2 p) {
@@ -48,7 +48,7 @@ vec4 urban_surface(vec2 metres, int kind) {
 	// baked leaf shadows clean at grazing angles on phones.
 	float footprint = urban_footprint(metres);
 	if (footprint > .34) {
-		return vec4(.5,.5,kind == URBAN_TURF ? .93 : .83,.54);
+		return vec4(.5,.5,kind == URBAN_TURF ? .887 : .83,.54);
 	}
 	vec4 detail = texture(surface_nrh,vec3(from,float(kind)));
 	detail.rg = mix(detail.rg,vec2(.5),smoothstep(.085,.34,footprint));

@@ -8,10 +8,13 @@ uniform int surface_kind = 0;
 uniform bool route_aligned = true;
 varying vec3 world_point;
 varying vec2 block_metres;
+varying flat float block_width;
 
 void vertex() {
 	world_point=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
-	block_metres=(VERTEX.xz+vec2(.5))*vec2(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[2].xyz));
+	vec2 footprint=vec2(length(MODEL_MATRIX[0].xyz),length(MODEL_MATRIX[2].xyz));
+	block_metres=(VERTEX.xz+vec2(.5))*footprint;
+	block_width=footprint.x;
 }
 
 void fragment() {
@@ -19,6 +22,7 @@ void fragment() {
 	vec2 metres=at;
 	vec2 route_uv=route_aligned ? UV : block_metres;
 	int layer=URBAN_CEMENT;
+	float park_edge=0.;
 	float details=.75;
 	float hue=urban_macro(at*.70);
 	float night=decorative_lighting();
@@ -54,10 +58,18 @@ void fragment() {
 		passive=OUTPUT_IS_SRGB ? .048+.10*night : .018+.039*night;
 	} else if (surface_kind==2) {
 		layer=URBAN_TURF;
-		details=.65;
-		float dry=smoothstep(.04,.67,hue);
-		tint=.91+hue*.20;
-		stain=dry*.26;
+		details=.58;
+		tint=1.0+hue*.023;
+		if (!route_aligned && wall<.55) {
+			float edge=min(route_uv.x,block_width-route_uv.x);
+			park_edge=1.-smoothstep(.118,.182,edge);
+			if (park_edge>.50) {
+				layer=URBAN_CEMENT;
+				tint=1.09;
+				details=.68;
+				joint=.20*urban_joint(route_uv.y,2.6,.008);
+			}
+		}
 		passive=OUTPUT_IS_SRGB ? .026+.05*night : .012+.023*night;
 	} else {
 		// The curved cap is smoother than vertical cement below it. Use the
@@ -78,18 +90,20 @@ void fragment() {
 	}
 	if (layer==URBAN_TURF && wall<.55) { metres=urban_turf_coordinates(metres); }
 	vec3 color=urban_base(metres,layer);
+	if (park_edge>.044 && park_edge<.956) {
+		vec3 other=urban_base(at,layer==URBAN_TURF ? URBAN_CEMENT : URBAN_TURF);
+		color=mix(color,other,layer==URBAN_TURF ? park_edge : 1.-park_edge);
+	}
 	vec4 finish=urban_surface(metres,layer);
 	vec3 stained=color;
 	if (surface_kind==0) {
 		// Bleached binder and tar-rich repair fields stay matt and darkened.
 		stained=mix(color*.90,color*vec3(1.13,1.10,1.06),stain);
-	} else if (layer==URBAN_TURF) {
-		stained=mix(color,color*vec3(1.23,1.03,.86),stain);
 	}
 	ALBEDO=stained*tint*(1.-joint-bevel);
-	ROUGHNESS=clamp(finish.b-.054*stain+joint*.18,.63,1.);
-	SPECULAR=layer==URBAN_TURF ? .21 : .27;
-	AO=clamp(.91+(finish.a-.5)*.23-joint*.21,.65,1.);
+	ROUGHNESS=layer==URBAN_TURF ? clamp(finish.b,.85,.92) : clamp(finish.b-.054*stain+joint*.18,.63,1.);
+	SPECULAR=layer==URBAN_TURF ? .15 : .27;
+	AO=layer==URBAN_TURF ? .96 : clamp(.91+(finish.a-.5)*.23-joint*.21,.65,1.);
 	NORMAL=urban_normal(face,VERTEX,metres,(finish.rg*2.-1.)*details);
 	vec3 night_fill=vec3(.88,.94,1.);
 	EMISSION=ALBEDO*passive*mix(vec3(1.),night_fill,night*.55);

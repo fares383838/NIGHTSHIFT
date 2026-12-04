@@ -82,14 +82,16 @@ static func budgets(enabled: bool) -> void:
 
 
 static func apply_cycle(env: Environment, key: DirectionalLight3D, fill: DirectionalLight3D,
-		day: float, sunset: float, night: float, base_depth: float, native: bool, city: float) -> void:
+		day: float, sunset: float, night: float, base_depth: float, native: bool, city: float,
+		use_legacy_depth := true) -> void:
 	# Production daylight/ambient colors stay recognizable on the native and
 	# cheaper paths, keeping night asphalt above a crushed black floor.
 	env.ambient_light_energy += .025*day+.035*night+.013*city*night
 	env.ambient_light_color = env.ambient_light_color.lerp(Color("#adbcd9"),.09*night)
-	env.fog_depth_begin = 188.0*day+128.0*sunset+171.0*night
-	env.fog_depth_end = base_depth*(1.015*day+.93*sunset+.97*night)
-	env.fog_sky_affect = .075*day+.12*sunset+.055*night
+	if use_legacy_depth:
+		env.fog_depth_begin = 188.0*day+128.0*sunset+171.0*night
+		env.fog_depth_end = base_depth*(1.015*day+.93*sunset+.97*night)
+		env.fog_sky_affect = .075*day+.12*sunset+.055*night
 	env.tonemap_exposure *= 1.0+.026*sunset+.010*night
 	# Use the actual sun and moon; no extra lights or camera-attached fog
 	# volumes. The brightest sky disk still comes from the live sky shader.

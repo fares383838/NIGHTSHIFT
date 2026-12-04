@@ -46,8 +46,8 @@ func setup(type: int, material: Material) -> void:
 			# separate strip. Only the non-driveable shoulders rise by 13 cm.
 			# Keep the entire buildable shelf flat; shape the far shore as a
 			# coping, seawall and wave toe, down below the actual tide plane.
-			_base_widths = PackedFloat32Array([-129.05, -128.78, -128.32, -128.04, -127.6, -127.1, -126.45, -121.4, -11.25, -11.25, -6.15, -6.15, 19.55, 19.55, 21.1, 21.1, 138.5, 141.85, 142.75, 143.4, 143.82, 144.12, 144.52, 145.05])
-			_base_heights = PackedFloat32Array([-11.0, -4.34, -3.78, -0.22, -0.18, -0.22, -0.84, -0.84, -0.84, 0.13, 0.13, 0.0, 0.0, 0.13, 0.13, -0.84, -0.84, -0.84, -0.23, -0.18, -0.22, -3.78, -4.34, -11.0])
+			_base_widths = PackedFloat32Array([-129.05, -128.78, -128.32, -128.04, -127.6, -127.1, -126.45, -121.4, -11.25, -11.25, -6.15, -6.15, 19.55, 19.55, 21.1, 21.1, 138.5, 141.85, 150.0, 164.5, 188.0, 215.0, 224.85, 225.15, 225.60, 236.25, 238.68, 239.12, 239.79, 240.05, 240.83, 242.12, 243.05])
+			_base_heights = PackedFloat32Array([-11.0, -4.34, -3.78, -0.22, -0.18, -0.22, -0.84, -0.84, -0.84, 0.13, 0.13, 0.0, 0.0, 0.13, 0.13, -0.84, -0.84, -0.84, -.84, -.84, -.84, -.84, -.84, -.58, -.56, -.56, -.55, -.13, -.035, -.19, -3.83, -5.60, -11.0])
 		Surface.RAMP:
 			# Section in half-widths, from the left soffit to the right soffit.
 			_base_widths = PackedFloat32Array([-1,-1,-.94,.94,1,1,-1])

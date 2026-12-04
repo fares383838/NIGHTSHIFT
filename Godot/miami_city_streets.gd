@@ -34,8 +34,11 @@ const MOSS := Color("#54755b")
 const LAMP := Color("#ffcf9c")
 const STOP := [Color("#ff4a42"), Color("#ffb650"), Color("#48f28c")]
 const TINT_WHITE := Color.WHITE
-const CAPS := [496, 72, 4, 24, 28, 16, 20]
-enum G { BOX, BULB, SIGNAL, PALM, POSTS, BENCH, BOLLARD }
+const SIGN_BLUE := Color("#255c83")
+const PARKED_PAINT := [Color("#d7e7ec"),Color("#e4cfc0"),Color("#b66f68"),Color("#7296b4"),Color("#7e848d")]
+const PARKED_HALF := Vector2(.998,2.109)
+const CAPS := [496, 72, 4, 24, 28, 16, 20, 6]
+enum G { BOX, BULB, SIGNAL, PALM, POSTS, BENCH, BOLLARD, PARKED }
 enum Surface { ASPHALT, WALK, GRASS, CURB }
 
 
@@ -220,6 +223,7 @@ var _packed: Array[PackedFloat32Array] = []
 var _counts := PackedInt32Array()
 var _mobile := false
 var _drains := 0
+var _parked_sites: Array[Dictionary] = []
 
 
 func prepare(tile: Node3D) -> void:
@@ -232,7 +236,7 @@ func prepare(tile: Node3D) -> void:
 	var buf: Array[PackedFloat32Array] = []
 	for g in _prototypes.size():
 		var node := MultiMeshInstance3D.new()
-		node.name = ["CurbsAndPaint", "SignalAndLampLenses", "SignalMasts", "Palms", "PedestrianMasts", "Benches", "Bollards"][g]
+		node.name = ["CurbsAndPaint", "SignalAndLampLenses", "SignalMasts", "Palms", "PedestrianMasts", "Benches", "Bollards", "ParkedStallCars"][g]
 		var group := MultiMesh.new()
 		group.transform_format = MultiMesh.TRANSFORM_3D
 		group.use_colors = true
@@ -242,6 +246,8 @@ func prepare(tile: Node3D) -> void:
 		group.custom_aabb = AABB(Vector3(-300, -20, -290), Vector3(550, 76, 325))
 		node.multimesh = group
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if g==G.PARKED:
+			node.visibility_range_end = 290.0
 		container.add_child(node)
 		nodes.append(group)
 		var packed := PackedFloat32Array()
@@ -287,6 +293,7 @@ func fit(streets: Array[Vector3], plazas: Array[Vector3], slot: int, index: int,
 	_counts.resize(G.size())
 	_counts.fill(0)
 	_drains = 0
+	_parked_sites = []
 	for layer in _flat:
 		layer.used = 0
 		layer.station_base = float(index)*LENGTH
@@ -329,7 +336,7 @@ func fit(streets: Array[Vector3], plazas: Array[Vector3], slot: int, index: int,
 	var parking_count := 0
 	for reservation: Vector3 in plazas:
 		var parking := (hash(Vector3i(index, roundi(reservation.x), 0x4D50)) & 3) == 1
-		_local_square(reservation, parking)
+		_local_square(reservation, parking,index)
 		parking_count += int(parking)
 		plaza_count += int(not parking)
 	for j in _nodes.size():
@@ -343,7 +350,8 @@ func fit(streets: Array[Vector3], plazas: Array[Vector3], slot: int, index: int,
 			"palms":_counts[G.PALM], "lamps":_counts[G.POSTS], "benches":_counts[G.BENCH],
 			"plazas":plaza_count, "parking":parking_count, "counts":_counts.duplicate(),
 			"road_quads":_flat[Surface.ASPHALT].used, "walk_quads":_flat[Surface.WALK].used,
-			"curb_quads":_flat[Surface.CURB].used, "drains":_drains, "waterfront_loops":2 if has_loop else 0}
+			"curb_quads":_flat[Surface.CURB].used, "drains":_drains, "waterfront_loops":2 if has_loop else 0,
+			"parked":_counts[G.PARKED],"parking_sites":_parked_sites}
 
 
 func _rect(kind: int, x0: float, x1: float, z0: float, z1: float, y: float) -> void:
@@ -581,9 +589,9 @@ func _cross_street(station: float, gap: float, side: int, near: float, far: floa
 		if in_driveway:
 			continue
 		if step%3==0:
-			_planter(x,zz,1.52,1.28)
+			_tree_grille(x,zz)
 			var style := 0.82+.13*posmod(index+step,3)
-			_item(G.PALM,Vector3(x,WALK_TOP+.08,zz),Vector3.ONE*style,TINT_WHITE,0.72*(index+step))
+			_item(G.PALM,Vector3(x,WALK_TOP+.009,zz),Vector3.ONE*style,TINT_WHITE,0.72*(index+step))
 		else:
 			_post(x,zz,side, 0.92 if under_ramp and x < E_STD else 1.0)
 
@@ -696,12 +704,51 @@ func _post(x: float, z: float, side: int, scale: float = 1.0) -> void:
 	_item(G.BULB,p+axis*(Vector3(.31,3.52,-.04)*scale),Vector3(.31,.065,.19)*scale,tint,yaw)
 
 
-func _planter(x: float, z: float, w: float, h: float) -> void:
-	_block(Vector3(x,QUAY+.135,z),Vector3(w,.25,h),Color("#a7aaad"))
-	_block(Vector3(x,QUAY+.264,z),Vector3(w-.19,.04,h-.19),Color("#655f48"))
+func _tree_grille(x: float,z: float) -> void:
+	# A flush tree well, not a freestanding box in the 1.58 m footpath.
+	_block(Vector3(x,WALK_TOP-.008,z),Vector3(1.02,.024,.91),Color("#485457"))
+	_block(Vector3(x,WALK_TOP+.005,z),Vector3(.89,.014,.78),Color("#444842"))
 
 
-func _local_square(reservation: Vector3, is_parking: bool) -> void:
+func _parking_sign(x: float,z: float,side: int) -> void:
+	var angle := -side*PI*.50
+	var axis := Basis(Vector3.UP,angle)
+	var post := Vector3(x,WALK_TOP,z)
+	_item(G.BOX,post+Vector3.UP*1.12,Vector3(.079,2.24,.079),Color("#737e86"),angle)
+	var sign := post+Vector3.UP*2.08
+	_item(G.BOX,sign,Vector3(.449,.532,.055),Color("#d8e0de"),angle)
+	_item(G.BOX,sign+axis*Vector3(0,0,.033),Vector3(.407,.481,.024),SIGN_BLUE,angle)
+	for stroke: Vector4 in [Vector4(-.064,0,.050,.303),Vector4(.008,.127,.148,.050),
+			Vector4(.071,.058,.050,.139),Vector4(.008,.010,.140,.045)]:
+		_item(G.BOX,sign+axis*Vector3(stroke.x,stroke.y,.049),Vector3(stroke.z,stroke.w,.010),PALE,angle)
+
+
+func _park_in_stalls(index: int, station: float, z: float, far: float, side: int, spaces: int) -> void:
+	# The blue accessible stall and its neighbour are deliberately empty.
+	# Each chosen box stays behind the aisle stripe and before the stops.
+	if spaces<3:
+		return
+	var choices: Array[int] = []
+	for n in range(2,spaces):
+		choices.append(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector3i(index,roundi(station*10.0),side*0x5042))
+	var quantity := mini(choices.size(),2+rng.randi_range(0,1))
+	for pick in quantity:
+		var candidate := rng.randi_range(0,choices.size()-1)
+		var stall := choices[candidate]
+		choices.remove_at(candidate)
+		var center := Vector3(far-side*4.25,TOP+.008,z+(float(stall)+.50-spaces*.50)*2.65)
+		var scale := Vector3(rng.randf_range(.89,.99),rng.randf_range(.91,1.07),rng.randf_range(.87,.971))
+		var yaw := float(side)*PI*.50+(PI if rng.randf()<.25 else 0.0)
+		var paint: Color = PARKED_PAINT[rng.randi_range(0,PARKED_PAINT.size()-1)]
+		var envelope := Vector2(PARKED_HALF.y*scale.z,PARKED_HALF.x*scale.x)
+		_item(G.PARKED,center,scale,paint,yaw)
+		_parked_sites.append({"position":center,"half_extent":envelope,"stall":stall,
+			"marked_aisle":far-side*6.43,"wheel_stop":far-side*2.0,"side":side,"paint":paint})
+
+
+func _local_square(reservation: Vector3, is_parking: bool,index: int) -> void:
 	var z := -reservation.x
 	var half := clampf(reservation.y*.5-.38,3.8,15.2)
 	var side := -1 if reservation.z<0.0 else 1
@@ -730,8 +777,9 @@ func _local_square(reservation: Vector3, is_parking: bool) -> void:
 		for j in spaces:
 			var line := z+(j+.50-spaces*.50)*2.65
 			_curbsafe_stop(far-side*2.0,line)
-		_post(far-side*.82,z-half+.7,side,0.93)
-		_post(far-side*.82,z+half-.7,side,0.93)
+		_parking_sign(far-side*1.23,z-half+.62,side)
+		_park_in_stalls(index,reservation.x,z,far,side,spaces)
+		_post(far-side*.25,z+half-.7,side,0.93)
 	else:
 		_rect(Surface.WALK,near,far,z-half,z+half,WALK_TOP)
 		# Two green islands divide the pedestrian square; grille, seats and
@@ -795,7 +843,7 @@ void fragment() {
 	_piece(bulb_builder,bulb,Transform3D(Basis(Vector3.RIGHT,PI*.50),Vector3.ZERO),TINT_WHITE)
 	var lens := bulb_builder.commit()
 	lens.surface_set_material(0,emission)
-	_prototypes = [unit,lens,_signal_mesh(solids),_palm_mesh(solids),_post_mesh(solids),_bench_mesh(solids),_bollard_mesh(solids)]
+	_prototypes = [unit,lens,_signal_mesh(solids),_palm_mesh(solids),_post_mesh(solids),_bench_mesh(solids),_bollard_mesh(solids),_parked_mesh()]
 
 
 func _piece(st: SurfaceTool, src: PrimitiveMesh, transform: Transform3D, c: Color) -> void:
@@ -856,7 +904,7 @@ func _signal_mesh(mat: Material) -> ArrayMesh:
 			_kit_box(st,box,Vector3(shift+.098,h+.045,-.145),Vector3(.024,.088,.10),BLACK)
 	_kit_rod(st,rod,Vector3(3.64,5.10,0),Vector3(3.64,4.91,0),.039,alloy)
 	_kit_box(st,box,Vector3(3.63,4.80,-.082),Vector3(2.07,.38,.102),Color("#bdcaca"))
-	_kit_box(st,box,Vector3(3.63,4.80,-.143),Vector3(2.005,.326,.032),Color("#246650"))
+	_kit_box(st,box,Vector3(3.63,4.80,-.143),Vector3(2.005,.326,.032),SIGN_BLUE)
 	_kit_box(st,box,Vector3(.17,1.98,-.056),Vector3(.24,.27,.12),Color("#626566"))
 	_kit_box(st,box,Vector3(-.25,.48,.14),Vector3(.37,.84,.30),Color("#788685"))
 	var result := st.commit()
@@ -941,3 +989,108 @@ func _palm_mesh(mat: Material) -> ArrayMesh:
 	var tree := st.commit()
 	tree.surface_set_material(0,mat)
 	return tree
+
+
+# One indexed, opaque colored surface. Wheels, bumpers, glass and lamps are
+# baked into the same mesh; parked props never instantiate a live vehicle.
+func _parked_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var box := BoxMesh.new()
+	var rubber := CylinderMesh.new()
+	rubber.top_radius = .292
+	rubber.bottom_radius = .292
+	rubber.height = .217
+	rubber.radial_segments = 10
+	rubber.rings = 0
+	var alloy := CylinderMesh.new()
+	alloy.top_radius = .173
+	alloy.bottom_radius = .173
+	alloy.height = .025
+	alloy.radial_segments = 8
+	alloy.rings = 0
+	var paint := Color("#f0f3f5")
+	var glass := Color("#687984")
+	var steel := Color("#abb8c0")
+	var low := Color("#394149")
+	_parked_shell(st,[
+		Vector4(-2.095,.680,.326,.643),Vector4(-1.917,.853,.294,.746),
+		Vector4(-1.283,.878,.300,.785),Vector4(.764,.874,.290,.790),
+		Vector4(1.79,.846,.305,.713),Vector4(2.095,.724,.335,.638)],paint,paint,false)
+	_parked_shell(st,[
+		Vector4(-1.29,.681,.722,.804),Vector4(-.80,.697,.751,1.265),
+		Vector4(-.37,.684,.751,1.404),Vector4(.44,.670,.753,1.368),
+		Vector4(.94,.679,.744,.836)],paint,glass,true)
+	_kit_box(st,box,Vector3(0,.347,2.038),Vector3(1.34,.137,.127),low)
+	_kit_box(st,box,Vector3(0,.348,-2.047),Vector3(1.35,.124,.090),low)
+	_kit_box(st,box,Vector3(0,.513,2.073),Vector3(.72,.138,.025),low)
+	_kit_box(st,box,Vector3(0,.438,-2.095),Vector3(.304,.105,.017),Color("#d8dfe0"))
+	_kit_box(st,box,Vector3(0,.452,2.092),Vector3(.302,.094,.015),Color("#dee7ea"))
+	for side: int in [-1,1]:
+		_kit_box(st,box,Vector3(side*.554,.569,2.086),Vector3(.275,.091,.022),Color("#ebf5f9"))
+		_kit_box(st,box,Vector3(side*.552,.591,-2.095),Vector3(.283,.099,.016),Color("#da5460"))
+		_kit_box(st,box,Vector3(side*.877,.816,.563),Vector3(.185,.090,.173),paint)
+		_kit_box(st,box,Vector3(side*.863,.738,-.138),Vector3(.022,.032,.141),steel)
+		_kit_box(st,box,Vector3(side*.860,.696,-.345),Vector3(.022,.049,1.91),Color("#69757b"))
+		for axle: float in [-1.287,1.223]:
+			var spin := Basis(Vector3.FORWARD,PI*.50)
+			var hub := Vector3(side*.857,.292,axle)
+			_piece(st,rubber,Transform3D(spin,hub),Color("#272a2e"))
+			_piece(st,alloy,Transform3D(spin,hub+Vector3(side*.119,0.,0.)),steel)
+	st.index()
+	var vehicle := st.commit()
+	var finish := StandardMaterial3D.new()
+	finish.vertex_color_use_as_albedo = true
+	finish.roughness = .40
+	finish.metallic_specular = .31
+	vehicle.surface_set_material(0,finish)
+	return vehicle
+
+
+func _parked_shell(st: SurfaceTool,sections: Array[Vector4],paint: Color,glass: Color,cabin: bool) -> void:
+	for n in sections.size()-1:
+		var a := _parked_ring(sections[n])
+		var b := _parked_ring(sections[n+1])
+		var middle := Vector3(0,(sections[n].z+sections[n].w+sections[n+1].z+sections[n+1].w)*.25,
+			(sections[n].x+sections[n+1].x)*.5)
+		for edge in 8:
+			var next := (edge+1)%8
+			var outward := (a[edge]+a[next]+b[next]+b[edge])*.25-middle
+			var tint := paint
+			if cabin and (edge in [1,2,4,5] or (edge==3 and n in [0,sections.size()-2])):
+				tint = glass
+			_parked_quad(st,a[edge],a[next],b[next],b[edge],outward,tint)
+	for end in [0,sections.size()-1]:
+		var points := _parked_ring(sections[end])
+		var mid := Vector3(0,(sections[end].z+sections[end].w)*.50,sections[end].x)
+		var normal := Vector3.FORWARD if end==0 else Vector3.BACK
+		for edge in 8:
+			_parked_tri(st,points[edge],points[(edge+1)%8],mid,normal,glass if cabin else paint)
+
+
+func _parked_ring(s: Vector4) -> PackedVector3Array:
+	var z := s.x
+	var wide := s.y
+	var low := s.z
+	var top := s.w
+	var depth := top-low
+	return PackedVector3Array([
+		Vector3(-wide*.83,low,z),Vector3(-wide,low+depth*.22,z),Vector3(-wide,top-depth*.31,z),Vector3(-wide*.80,top,z),
+		Vector3(wide*.80,top,z),Vector3(wide,top-depth*.31,z),Vector3(wide,low+depth*.22,z),Vector3(wide*.83,low,z)])
+
+
+func _parked_quad(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,d: Vector3,outward: Vector3,color: Color) -> void:
+	var n := (b-a).cross(c-a).normalized()
+	if n.dot(outward)<0.0:
+		n = -n
+	_parked_tri(st,a,b,c,n,color)
+	_parked_tri(st,a,c,d,n,color)
+
+
+func _parked_tri(st: SurfaceTool,a: Vector3,b: Vector3,c: Vector3,normal: Vector3,color: Color) -> void:
+	var shade := color.srgb_to_linear()
+	var vertices := [a,c,b] if (b-a).cross(c-a).dot(normal)>0.0 else [a,b,c]
+	for position: Vector3 in vertices:
+		st.set_normal(normal)
+		st.set_color(shade)
+		st.add_vertex(position)

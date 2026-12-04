@@ -44,6 +44,7 @@ const CAPACITY := {
 }
 var slots: Array[Dictionary] = []
 var _prototypes: Dictionary = {}
+var _park_tree_lod: Dictionary = {}
 var _plants := PlantLibrary.new()
 var _solid: StandardMaterial3D
 var _warm: ShaderMaterial
@@ -98,7 +99,7 @@ func _apply_quality(state: Dictionary, mobile: bool) -> void:
 	for kind: String in CAPACITY:
 		var node: MultiMeshInstance3D = state["groups"][kind]
 		if kind in PlantLibrary.PLANT_TYPES:
-			var profile := _plants.mesh(kind,mobile)
+			var profile := _park_tree_mesh(kind,mobile) if kind in ["palm","coconut"] else _plants.mesh(kind,mobile)
 			if node.multimesh.mesh != profile:
 				node.multimesh.mesh = profile
 		var far := 620.0 if kind in ["paving","lawn","coping"] else (510.0 if kind in ["palm","coconut"] else 365.0)
@@ -166,10 +167,11 @@ func layout(index: int, crossings: Array[Vector3], section_at: float, section_le
 				continue
 			plazas.append(at)
 			_place(plan, "plaza", 33.25, at, Deck.CITY_GRADE + 0.101, Vector3.ONE, PI * float(plazas.size() % 2), Color.WHITE)
-			for offset: Vector2 in [Vector2(-5.65,-2.35), Vector2(5.65,-2.35), Vector2(-5.65,2.35), Vector2(5.65,2.35)]:
-				_place(plan,"tropical",33.25 + offset.x,at + offset.y,Deck.CITY_GRADE+0.099,
-					Vector3(0.86,0.84,0.86),(PI if offset.x > 0.0 else 0.0),Color.WHITE)
-				occupied.append(Vector4(33.25+offset.x,at+offset.y,0.67,0.67))
+			# One planted bed at each end of the seating area, rather than
+			# four freestanding round pots cutting a paving corner.
+			for side: int in [-1,1]:
+				_try_plant(plan,occupied,"flowers",33.25+side*5.82,at,.94,
+					.0,crossings,section_at,section_length)
 			break
 	var cell_size := LENGTH / float(FLOOR_CELLS)
 	for i in FLOOR_CELLS:
@@ -220,11 +222,22 @@ func layout(index: int, crossings: Array[Vector3], section_at: float, section_le
 				for lx: float in [patch.x+0.059,patch.y-0.059]:
 					_strip(plan,"coping",Vector2(lx-0.056,lx+0.056),at,2.0*half,0.074,0.128,Color("#b1a68b"))
 	_plant_avenues(plan,index,plazas,occupied,crossings,section_at,section_length)
-	for j in 22:
-		var at := 6.1+float(j)*11.25
+	# Existing warm bollard group, alternating outside the central walking
+	# lane. Match the 28 existing floor-glow slots; no lamps are added.
+	for j in 33:
+		if plan["marker"].size()>=28:
+			break
+		var at := 5.62+float(j)*7.76
 		var x: float = 31.52 if posmod(j+index,2)==0 else 35.46
-		if _prop_safe(x,at,0.36,0.76,crossings,section_at,section_length):
-			_place(plan,"marker",x,at,Deck.CITY_GRADE+0.069,Vector3.ONE,PI*float(j%2),Color.WHITE)
+		if _near_plaza(at,plazas,4.0) or not _prop_safe(x,at,.36,.76,crossings,section_at,section_length):
+			continue
+		var blocked := false
+		for other: Vector4 in occupied:
+			if absf(x-other.x)<other.z+.31 and absf(at-other.y)<other.w+.30:
+				blocked=true
+				break
+		if not blocked:
+			_place(plan,"marker",x,at,Deck.CITY_GRADE+.069,Vector3.ONE,PI*float(j%2),Color.WHITE)
 	_settle_fixtures(plan,warp)
 	return plan
 
@@ -238,20 +251,23 @@ func _plant_avenues(plan: Dictionary,index: int, plazas: Array[float],occupied: 
 		var along := 9.0 + j*9.85 + (_unit(index,j,12)-0.50)*1.75
 		var coconut := posmod(j + index,5) == 2 or _unit(index,j,89) > 0.84
 		var outer := "coconut" if coconut else "palm"
-		var outer_scale := lerpf(0.75,0.81,_unit(index,j,75)) if coconut else lerpf(0.85,0.92,_unit(index,j,75))
+		var outer_scale := lerpf(.94,1.055,_unit(index,j,75)) if coconut else lerpf(.99,1.105,_unit(index,j,75))
 		var outside := _park_edge(along,4.0,crossings) == PARK_RIGHT
 		var outer_x := 45.40 + 0.05*_unit(index,j,18) if outside else 39.59 + 0.10*_unit(index,j,18)
-		_try_plant(plan,occupied,outer,outer_x,along,outer_scale,
-			_unit(index,j,54)*TAU,crossings,offset,length)
+		var outer_yaw := _unit(index,j,54)*TAU
+		if not _try_park_tree(plan,occupied,outer,outer_x,along,outer_scale,
+				outer_yaw,crossings,offset,length):
+			_try_plant(plan,occupied,"hedge",outer_x,along,1.0,outer_yaw,crossings,offset,length)
 		var local_at := along+2.55 + (_unit(index,j,49)-0.5)*1.15
 		if not _near_plaza(local_at,plazas,7.15):
 			var inner := "palm" if posmod(j+index,4)==1 else "coconut"
 			var x := 28.8 if j%3 != 1 else 38.53
-			var scale_factor := lerpf(.68,.81,_unit(index,j,63))
-			if not _try_plant(plan,occupied,inner,x,local_at,scale_factor,_unit(index,j,105)*TAU,crossings,offset,length):
+			var scale_factor := lerpf(.90,1.025,_unit(index,j,63))
+			if not _try_park_tree(plan,occupied,inner,x,local_at,scale_factor,_unit(index,j,105)*TAU,crossings,offset,length):
 				var alternate_side := 38.4 if x < 34.0 else 28.95
-				_try_plant(plan,occupied,"coconut",alternate_side,local_at,scale_factor*0.94,
-					_unit(index,j,101)*TAU,crossings,offset,length)
+				if not _try_park_tree(plan,occupied,"coconut",alternate_side,local_at,scale_factor*.96,
+						_unit(index,j,101)*TAU,crossings,offset,length):
+					_try_plant(plan,occupied,"hedge",x,local_at,.98,0.0,crossings,offset,length)
 	# Mid-height foliage shields the blank concrete and shoulder. Alternating
 	# drifts maintain view corridors from the pedestrian route to the street.
 	for j in 35:
@@ -270,10 +286,10 @@ func _plant_avenues(plan: Dictionary,index: int, plazas: Array[float],occupied: 
 			_try_plant(plan,occupied,"flowers",41.44,along+0.74,0.96,.12,crossings,offset,length)
 			continue
 		var interior := 29.74 if q%2==0 else 39.42
-		var t := "flowers" if q not in [1,4] else "tropical"
+		var t := "flowers" if q not in [1,4] else "hedge"
 		_try_plant(plan,occupied,t,interior,along+1.48,lerpf(.84,1.05,_unit(index,j,102)),yaw,crossings,offset,length)
 		var opposite := 38.95 if interior < 35.0 else 27.56
-		var other := "tropical" if q%2==0 else "hedge"
+		var other := "flowers" if q%2==0 else "hedge"
 		_try_plant(plan,occupied,other,opposite,along-1.10,lerpf(.83,1.05,_unit(index,j,103)),-yaw,
 			crossings,offset,length)
 	# Colour around the feet of the actual regular pier rhythm, never inside
@@ -285,7 +301,7 @@ func _plant_avenues(plan: Dictionary,index: int, plazas: Array[float],occupied: 
 			continue
 		var side := 1.0 if (pier_x<34.0 or posmod(index+j,3)==0) else -1.0
 		_try_plant(plan,occupied,"flowers",pier_x+side*4.52,at+2.10,1.06,side*.13,crossings,offset,length)
-		_try_plant(plan,occupied,"tropical",pier_x+side*3.94,at-2.60,.91,-side*.15,crossings,offset,length)
+		_try_plant(plan,occupied,"hedge",pier_x+side*4.22,at-2.60,.86,-side*.15,crossings,offset,length)
 	# Approach gateway beds reinforce both ends of large intersections while
 	# still leaving the whole five-metre exclusion visible for the crosswalk.
 	for cross: Vector3 in crossings:
@@ -293,7 +309,20 @@ func _plant_avenues(plan: Dictionary,index: int, plazas: Array[float],occupied: 
 			var at := cross.x+side*(cross.y*.5+8.66)
 			var shoulder := 43.07 if _park_edge(at,1.8,crossings)==PARK_RIGHT else 41.35
 			_try_plant(plan,occupied,"flowers",shoulder,at,1.02,PI*.5,crossings,offset,length)
-			_try_plant(plan,occupied,"tropical",25.65,at,.97,0.0,crossings,offset,length)
+			_try_plant(plan,occupied,"hedge",25.65,at,.88,0.0,crossings,offset,length)
+
+
+static func _try_park_tree(plan: Dictionary,occupied: Array[Vector4],kind: String,x: float,at: float,
+		preferred: float,yaw: float,crossings: Array[Vector3],offset: float,length: float) -> bool:
+	# A full crown is chosen first, never increased after placement. For a
+	# low deck or a narrow strip try the short dense coconut crown before its
+	# intended fallback, a broad grounded bed with no overhang to collide.
+	for amount: float in [preferred,maxf(.88,preferred-.09),maxf(.81,preferred-.17)]:
+		if _try_plant(plan,occupied,kind,x,at,amount,yaw,crossings,offset,length):
+			return true
+	if kind=="palm":
+		return _try_plant(plan,occupied,"coconut",x,at,.84,yaw,crossings,offset,length)
+	return false
 
 
 static func _near_plaza(at: float,plazas: Array[float],radius: float) -> bool:
@@ -496,8 +525,74 @@ func _setup_meshes() -> void:
 		_prototypes[kind] = shape
 	_prototypes["plaza"] = _plaza()
 	for kind: String in PlantLibrary.PLANT_TYPES:
-		_prototypes[kind] = _plants.mesh(kind,false)
+		_prototypes[kind] = _park_tree_mesh(kind,false) if kind in ["palm","coconut"] else _plants.mesh(kind,false)
 	_prototypes["marker"] = _marker()
+
+
+func _park_tree_mesh(kind: String,mobile: bool) -> ArrayMesh:
+	var key := kind+str(int(mobile))
+	if _park_tree_lod.has(key):
+		return _park_tree_lod[key]
+	var src := _plants.mesh(kind,mobile)
+	var mesh_arrays: Array = src.surface_get_arrays(0)
+	var positions: PackedVector3Array = mesh_arrays[Mesh.ARRAY_VERTEX]
+	var colors: PackedColorArray = mesh_arrays[Mesh.ARRAY_COLOR]
+	var normals: PackedVector3Array = mesh_arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = mesh_arrays[Mesh.ARRAY_INDEX]
+	var broad := _surface()
+	var bent := kind=="coconut"
+	var crown := Vector3(1.07,5.171,-.28) if bent else Vector3(.25,6.441,-.28)
+	for i: int in indices:
+		var point := positions[i]
+		var color := colors[i]
+		if point.y>crown.y-1.42 and color.g>color.r*1.08:
+			color = Color(color.r*.85,color.g*.94,color.b*.86)
+		elif point.y>.14 and point.y<crown.y and color.g<color.r*1.095:
+			color = color.lerp(Color("#80705a"),.24)
+		broad.set_normal(normals[i])
+		broad.set_color(color)
+		broad.add_vertex(point)
+	var greens := [Color("#214f32"),Color("#2b6943"),Color("#3a7650"),Color("#4c824d")]
+	for ring in 3:
+		var leaves := (7-ring) if mobile else (10-ring*2)
+		for j in leaves:
+			var heading := TAU*float(j)/leaves+.44+ring*.61
+			var direction := Vector3(cos(heading),0,sin(heading))
+			var span := 2.26-ring*.28+.15*_unit(j,ring,71)
+			var rise := .55+ring*.23+.09*_unit(j,ring,42)
+			var fall := 1.07-ring*.32
+			var fan_center := crown+Vector3.UP*(.12*ring)
+			_wide_frond(broad,fan_center,direction,span,rise,fall,.335-ring*.047,
+					greens[posmod(j+ring,greens.size())],mobile)
+	broad.set_material(src.surface_get_material(0))
+	broad.index()
+	var mesh := broad.commit()
+	mesh.custom_aabb = mesh.get_aabb().merge(src.get_aabb())
+	_park_tree_lod[key] = mesh
+	return mesh
+
+
+func _wide_frond(st: SurfaceTool,center: Vector3,direction: Vector3,length: float,rise: float,
+		fall: float,width: float,color: Color,mobile: bool) -> void:
+	var sideways := Vector3.UP.cross(direction)
+	var steps := 5 if mobile else 7
+	for i in steps:
+		var a := float(i)/steps
+		var b := float(i+1)/steps
+		var p := center+direction*(length*a)+Vector3.UP*(sin(a*PI)*rise-fall*a*a)
+		var q := center+direction*(length*b)+Vector3.UP*(sin(b*PI)*rise-fall*b*b)
+		var wa := width*sin(pow(a,.82)*PI)*(.70+.30*float(i%2))
+		var wb := width*sin(pow(b,.82)*PI)*(.70+.30*float((i+1)%2))
+		for s: float in [-1.0,1.0]:
+			var edge_a := p+sideways*wa*s-Vector3.UP*(wa*.36)
+			var edge_b := q+sideways*wb*s-Vector3.UP*(wb*.36)
+			var n := (q-p).cross(edge_a-p).normalized()
+			if n.length_squared()<.001:
+				n = Vector3.UP
+			if n.y<0.0:
+				n = -n
+			var shade := color.lightened(.072 if s<0.0 else 0.0)
+			_quad(st,p,q,edge_b,edge_a,n,shade)
 
 
 func _surface() -> SurfaceTool:

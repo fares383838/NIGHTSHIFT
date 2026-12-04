@@ -32,6 +32,12 @@ var city_streets := CityStreets.new()
 var under_ramp := UnderRamp.new()
 const Civic = preload("res://miami_civic_frontage.gd")
 var civic_frontage := Civic.new()
+const DistantCity = preload("res://miami_distant_city.gd")
+const BayHorizon = preload("res://miami_bay_horizon.gd")
+var distant_city := DistantCity.new()
+var bay_horizon := BayHorizon.new()
+const EastGardens = preload("res://miami_east_gardens.gd")
+var east_gardens := EastGardens.new()
 var _civic_lots: Array[Vector4] = []
 var _city_compact := false
 var _city_layouts := {}
@@ -40,6 +46,12 @@ var _city_anchors := {}
 const SLAB_CAPACITY := 72
 var city_catalog := Catalog.new()
 var tower_slots := []
+# Shared low-poly shadow silhouettes. The visible façades and the distant
+# skyline still don't participate in expensive shadow-map geometry passes.
+var _brickell_shadow_nodes: Array[MultiMeshInstance3D] = []
+var _brickell_shadow_buffers: Array[PackedFloat32Array] = []
+var _brickell_shadow_counts := PackedInt32Array()
+const SHADOW_PROXY_CAP := Catalog.LOTS*4
 var foundation_slots: Array[MultiMesh] = []
 var _foundation_nodes: Array[MultiMeshInstance3D] = []
 # One contiguous RenderServer upload per tile, shared with geometry QA.
@@ -95,6 +107,9 @@ func prepare(world) -> void:
 	lining.shader = preload("res://miami_tunnel.gdshader")
 	extra.resize(27)
 	frame_rows.resize(27)
+	east_gardens.mobile=_mobile_view or low
+	var shadow_box := BoxMesh.new()
+	shadow_box.size=Vector3.ONE
 	var masonry := StandardMaterial3D.new()
 	masonry.albedo_color = Color("#a8adaf")
 	masonry.roughness = .88
@@ -173,6 +188,16 @@ func prepare(world) -> void:
 			tile.add_child(tower)
 			skyline.append(tower)
 		tower_slots.append(skyline)
+		var shadow := _batch(tile,shadow_box,SHADOW_PROXY_CAP)
+		shadow.name="BrickellSolarCasters"
+		shadow.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		shadow.custom_aabb=AABB(Vector3(-145,-15,-320),Vector3(310,290,380))
+		shadow.hide()
+		_brickell_shadow_nodes.append(shadow)
+		var shadow_data := PackedFloat32Array()
+		shadow_data.resize(SHADOW_PROXY_CAP*12)
+		_brickell_shadow_buffers.append(shadow_data)
+		_brickell_shadow_counts.append(0)
 		var foundation := _batch(tile,shapes[0],SLAB_CAPACITY)
 		foundation.material_override = masonry
 		foundation_slots.append(foundation.multimesh)
@@ -183,6 +208,9 @@ func prepare(world) -> void:
 		city_streets.prepare(tile)
 		under_ramp.prepare(tile)
 		civic_frontage.prepare(tile)
+		distant_city.prepare(tile)
+		bay_horizon.prepare(tile)
+		east_gardens.prepare(tile)
 	south_beach.prepare(tiles)
 	cache.clear()
 	last_cell = -100
@@ -608,7 +636,7 @@ func _dress_city(slot: int,index: int,chapter: Vector3i,plan: Dictionary) -> voi
 		if index==chapter.y or index==chapter.y+chapter.z-1:
 			var row := 0 if index==chapter.y else Deck.STRIPS
 			var left_edge := -128.-extra[row]
-			for limits: Vector2 in [Vector2(left_edge,-6.15-extra[row]),Vector2(Deck.EDGE,144.)]:
+			for limits: Vector2 in [Vector2(left_edge,-6.15-extra[row]),Vector2(Deck.EDGE,241.9)]:
 				var cap := frame_rows[row].translated_local(Vector3((limits.x+limits.y)*.5,-6.42,0))
 				_pack_slab(data,pieces,cap.scaled_local(Vector3(limits.y-limits.x,11.16,.22)))
 				pieces+=1
@@ -641,6 +669,39 @@ func _dress_city(slot: int,index: int,chapter: Vector3i,plan: Dictionary) -> voi
 	ground.buffer = data
 	ground.visible_instance_count = pieces
 
+## A squat podium + narrow shaft approximates stepped landmarks without
+## rasterizing their many glass/window meshes. Only fitted CITY slots carry
+## casters. Neither this proxy nor the skyline is physics geometry.
+func _pack_city_shadows(slot: int,is_city: bool) -> void:
+	var shadow := _brickell_shadow_nodes[slot]
+	var n := 0
+	if is_city:
+		var data := _brickell_shadow_buffers[slot]
+		for row: Array in [hotel_slots[slot],tower_slots[slot]]:
+			for building: MeshInstance3D in row:
+				if not building.visible or building.mesh==null:
+					continue
+				var bounds := building.get_aabb()
+				var span := bounds.size
+				var base := bounds.get_center()
+				var tall := span.y > 28.0
+				var first := minf(10.0,span.y*.24) if tall else span.y
+				var ext := Vector3(span.x*.91,first,span.z*.89)
+				base.y=bounds.position.y+first*.5
+				_pack_slab(data,n,building.transform*Transform3D(Basis.IDENTITY.scaled(ext),base))
+				n+=1
+				if tall:
+					var height := maxf(1.0,span.y*.958-first)
+					ext=Vector3(span.x*.73,height,span.z*.75)
+					base.y=bounds.position.y+first+height*.5
+					_pack_slab(data,n,building.transform*Transform3D(Basis.IDENTITY.scaled(ext),base))
+					n+=1
+		_brickell_shadow_buffers[slot]=data
+		shadow.multimesh.buffer=data
+	_brickell_shadow_counts[slot]=n
+	shadow.multimesh.visible_instance_count=n
+	shadow.hide()
+
 ## Absolute-index scenic plan, independent of render distance or chunk order.
 func coast_layout(index: int) -> Array[Dictionary]:
 	return SouthBeachLayout.build(street_seed,index,itinerary.chapter(index))
@@ -666,6 +727,13 @@ func _finish_slot(slot: int,index: int) -> void:
 			node.multimesh.visible_instance_count = 0
 	var plan := city_layout(index)
 	_dress_city(slot,index,chapter,plan)
+	var built_city := mode == B.CITY
+	_pack_city_shadows(slot,built_city)
+	var edge_envelope := CityLayout.height_envelope(chapter,index,Route.LENGTH*.5) if built_city else 0.0
+	distant_city.fit(slot,street_seed,index,built_city,_warp,Deck.CITY_GRADE,_mobile_view or low,edge_envelope)
+	bay_horizon.fit(slot,index,chapter,street_seed,_warp)
+	var ornamental_towers := DistantCity.plan(street_seed,index,edge_envelope) if built_city else []
+	east_gardens.fit(slot,index,street_seed,ornamental_towers,_warp,Deck.CITY_GRADE)
 	var driveway_links: Array[Vector3]=[]
 	if mode==B.CITY:
 		var road: Deck = decks[slot][Deck.Surface.ROAD]
@@ -757,6 +825,9 @@ func advance(station: float,budget: PerformanceManager=null) -> void:
 		active_segments+=1
 		if tile.get_meta("index",-2147483648)!=index:
 			_refit(i,index)
+		# The directional-light shadow cutoffs still follow the player's
+		# selected quality; this is only an upper bound on submitted casters.
+		_brickell_shadow_nodes[i].visible=_brickell_shadow_counts[i]>0 and index>=cell-1 and index<=cell+(1 if _mobile_view or low else 2)
 		for palm: MultiMeshInstance3D in palm_slots[i]:
 			palm.visible = index<=cell+palm_reach and tile.get_meta("coast",false)
 		tile.show()
@@ -810,6 +881,8 @@ func set_mobile_material(enabled: bool) -> void:
 	south_beach.set_mobile(enabled,low)
 	under_ramp.set_mobile(enabled)
 	civic_frontage.set_mobile(enabled)
+	distant_city.set_mobile(enabled or low)
+	east_gardens.set_mobile(enabled or low)
 	for strip_list: Array in decks:
 		strip_list[Deck.Surface.RAMP].cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	# Pool size is fixed regardless of quality. Short facades disappear in

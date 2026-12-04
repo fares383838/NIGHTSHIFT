@@ -30,8 +30,8 @@ void fragment() {
 	float seam=0.;
 	float bevel=0.;
 	if (lawn) {
-		float straw=smoothstep(.02,.66,macro)*.43;
-		ground=mix(ground,ground*vec3(1.18,.99,.80),straw)*(.96+.17*macro);
+		ground*=1.0+.022*macro;
+		style=1.0-.12*side;
 	} else {
 		// A modest running-bond module picks out the promenade against the
 		// cast side walks; the saw cut is under a centimetre, not a dark grid.
@@ -46,10 +46,10 @@ void fragment() {
 		ground*=.97+stone*.115+macro*.114-side*.21;
 	}
 	ALBEDO=ground*style*(1.-seam-bevel);
-	ROUGHNESS=clamp(finish.b + side*.07,lawn ? .63 : .69,1.);
-	SPECULAR=lawn ? .21 : .29;
-	NORMAL=urban_normal(face,VERTEX,metres,(finish.rg*2.-1.)*(lawn ? .69 : .90));
-	AO=clamp(.91+(finish.a-.49)*.26-seam*.20,.65,1.);
+	ROUGHNESS=lawn ? clamp(finish.b + side*.025,.85,.92) : clamp(finish.b + side*.07,.69,1.);
+	SPECULAR=lawn ? .15 : .29;
+	NORMAL=urban_normal(face,VERTEX,metres,(finish.rg*2.-1.)*(lawn ? .58 : .90));
+	AO=lawn ? .96 : clamp(.91+(finish.a-.49)*.26-seam*.20,.65,1.);
 	// A low soft fill keeps detail below the viaduct without making the park luminous.
 	EMISSION=ALBEDO*(OUTPUT_IS_SRGB ? .055+.13*night : .018+.045*night);
 }

@@ -2,6 +2,9 @@ extends "res://miami_coast.gd"
 
 const Journey = preload("res://miami_voyage_route.gd")
 const Deck = preload("res://miami_voyage_deck.gd")
+const SouthBeachLayout = preload("res://south_beach_layout.gd")
+const SouthBeachPool = preload("res://south_beach_pool.gd")
+var south_beach := SouthBeachPool.new()
 const B = Journey.Biome
 const STEEL := Color("#94b3bc")
 const CREAM := Color("#e8d4b4")
@@ -134,6 +137,7 @@ func prepare(world) -> void:
 		var slabs := PackedFloat32Array()
 		slabs.resize(SLAB_CAPACITY*12)
 		foundation_buffers.append(slabs)
+	south_beach.prepare(tiles)
 	cache.clear()
 	last_cell = -100
 
@@ -194,7 +198,17 @@ func _build_kits() -> void:
 			if biome == B.COAST:
 				# Read the existing Ocean Drive recipe once at load time.
 				_block(0,0,variant,false)
-				# Old decorative bridge arches belong to fixed Miami only.
+				# The fixed course still owns Ocean Drive's original beach.
+				# The new South Beach layer replaces only these legacy meshes
+				# and the two tidal-wall bands, not the road-side furniture.
+				for group: int in [Detail.BEACH,Detail.DUNE,Detail.LIFEGUARD]:
+					batches[group].clear()
+				var kept_boxes: Array = []
+				for entry: Array in batches[0]:
+					var pose: Transform3D = entry[0]
+					if absf(pose.origin.x+18.1)>.01:
+						kept_boxes.append(entry)
+				batches[0]=kept_boxes
 			else:
 				_common(biome,variant)
 				match biome:
@@ -336,7 +350,7 @@ func _begin_slot(slot: int,index: int) -> void:
 	for deck: Deck in decks[slot]:
 		deck.visible = deck.mode==Deck.Surface.ROAD or (deck.mode==Deck.Surface.LAND and mode not in [B.BRIDGE,B.CITY]) or (deck.mode==Deck.Surface.LINING and mode==B.TUNNEL) or (deck.mode in [Deck.Surface.QUAY,Deck.Surface.RAMP] and mode==B.CITY)
 		if deck.visible:
-			deck.fit(frame_rows,extra,(index-chapter.y)*Route.LENGTH,chapter.z*Route.LENGTH)
+			deck.fit(frame_rows,extra,(index-chapter.y)*Route.LENGTH,chapter.z*Route.LENGTH,mode==B.COAST)
 	var road: Deck = decks[slot][0]
 	road.set_instance_shader_parameter("entry_extra",extra[0])
 	road.set_instance_shader_parameter("exit_extra",extra[26])
@@ -494,6 +508,10 @@ func _dress_city(slot: int,index: int,chapter: Vector3i) -> void:
 	ground.buffer = data
 	ground.visible_instance_count = pieces
 
+## Absolute-index scenic plan, independent of render distance or chunk order.
+func coast_layout(index: int) -> Array[Dictionary]:
+	return SouthBeachLayout.build(street_seed,index,itinerary.chapter(index))
+
 func _finish_slot(slot: int,index: int) -> void:
 	var chapter := itinerary.chapter(index)
 	var mode := chapter.x
@@ -514,6 +532,8 @@ func _finish_slot(slot: int,index: int) -> void:
 			node.hide()
 			node.multimesh.visible_instance_count = 0
 	_dress_city(slot,index,chapter)
+	south_beach.fit(slot,index,coast_layout(index),_warp,
+		(index-chapter.y)*Route.LENGTH,chapter.z*Route.LENGTH,decks[slot][Deck.Surface.LAND])
 	var next := itinerary.chapter(chapter.y+chapter.z)
 	var remaining := chapter.y+chapter.z-index
 	var board: Label3D = boards[slot]
@@ -596,6 +616,7 @@ func advance(station: float,budget: PerformanceManager=null) -> void:
 
 func set_mobile_material(enabled: bool) -> void:
 	super.set_mobile_material(enabled)
+	south_beach.set_mobile(enabled,low)
 	# Pool size is fixed regardless of quality. Short facades disappear in
 	# the near field; tall landmarks remain legible down the boulevard.
 	for slot in tower_slots.size():

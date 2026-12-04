@@ -3,7 +3,11 @@ varying vec3 tint;
 uniform float metalness = 0.0;
 uniform float base_roughness = 0.74;
 uniform float grit = 0.07;
+#if CURRENT_RENDERER == RENDERER_MOBILE
 uniform sampler2D finish_grain : repeat_enable, filter_linear_mipmap;
+#else
+uniform sampler2D finish_grain : repeat_enable, filter_linear_mipmap_anisotropic;
+#endif
 void vertex() { tint = COLOR.rgb; }
 void fragment() {
 	vec2 tap = UV * vec2(.37,.39);

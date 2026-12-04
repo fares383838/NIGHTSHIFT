@@ -37,6 +37,7 @@ const LanSession = preload("res://lan_session.gd")
 const RemoteLanCar = preload("res://remote_lan_car.gd")
 const ServerBrowser = preload("res://server_browser.gd")
 const CarPaint = preload("res://car_paint.gd")
+const RenderTelemetry = preload("res://render_telemetry.gd")
 const GolfRearLamps = preload("res://golf_rear_lamps.gd")
 const GolfFrontLamps = preload("res://golf_front_lamps.gd")
 const TrafficLights = preload("res://traffic_lights.gd")
@@ -266,6 +267,12 @@ var traffic_option: CheckButton
 var engine_audio: Node
 var sound_enabled := true
 var graphics_options: Dictionary
+var render_quality_mode := RenderQuality.Mode.AUTO
+var performance_overlay_enabled := false
+var _render_telemetry: RenderTelemetry
+var race_warmup: CanvasLayer
+var _race_warm_keys := {}
+var _warm_skip_intro := false
 var assists_enabled := true
 var smoke := false
 var capture_path := ""
@@ -304,8 +311,10 @@ func _ready() -> void:
 	assists_enabled = bool(record.get_value("settings", "assists", true))
 	arcade_enabled = bool(record.get_value("settings", "arcade", true))
 	pursuit_enabled = bool(record.get_value("settings", "pursuit", true))
+	render_quality_mode=RenderQuality.saved_mode(record) as RenderQuality.Mode
 	graphics_options = RenderQuality.saved_options(record)
 	mobile_profile = RenderQuality.saved_mobile_profile(record)
+	performance_overlay_enabled=bool(record.get_value("graphics","performance_overlay",false))
 	simulate_touch = "--touch-preview" in args or bool(record.get_value("touch", "simulate", false))
 	touch_scale = clampf(float(record.get_value("touch", "size", 1.0)), 0.75, 1.25)
 	touch_opacity = clampf(float(record.get_value("touch", "opacity", 0.85)), 0.35, 1.0)
@@ -316,6 +325,9 @@ func _ready() -> void:
 	world.name = "Yokohama"
 	add_child(world)
 	_build_ui()
+	_render_telemetry=RenderTelemetry.new()
+	_render_telemetry.name="RenderTelemetry"
+	add_child(_render_telemetry)
 	if _save_load_error != OK:
 		_show_save_status("Sauvegarde illisible · fichier conservé : " + error_string(_save_load_error))
 	if not world.load_route():
@@ -538,6 +550,10 @@ func _update_player_pose(dt: float) -> void:
 func _process(dt: float) -> void:
 	if not is_instance_valid(camera) or not camera.is_inside_tree():
 		return
+	if is_instance_valid(_render_telemetry):
+		_render_telemetry.display(performance_overlay_enabled and state in ["running","intro"] and not smoke and capture_path.is_empty())
+	if state=="warming":
+		return
 	_advance_day_night(dt)
 	if state == "menu":
 		_showcase(dt)
@@ -669,6 +685,11 @@ func _input(event: InputEvent) -> void:
 	# Leave standard GUI focus/accept bindings to Godot while not driving.
 	# In gameplay Space/Enter still cannot activate a hidden focus owner.
 	if state in ["menu","paused","finished"]:
+		return
+	if state=="warming":
+		if _is_intro_skip(event):
+			_warm_skip_intro=true
+		get_viewport().set_input_as_handled()
 		return
 	if state == "running" and (event.is_action_pressed("ui_cancel") or (event is InputEventJoypadButton and event.pressed and event.button_index==JOY_BUTTON_START)):
 		get_viewport().set_input_as_handled()
@@ -1086,10 +1107,46 @@ func set_graphics_fluid(on: bool) -> void:
 	set_graphics_preset(0 if on else 2)
 
 
-func set_graphics_preset(index: int) -> void:
-	graphics_options.merge(RenderQuality.preset(index), true)
-	_apply_graphics_profile()
+func set_render_quality_mode(mode:int) -> void:
+	if mode<RenderQuality.Mode.AUTO or mode>RenderQuality.Mode.MOBILE_OPTIMIZED:
+		return
+	if RenderQuality.is_mobile_profile() and mode!=RenderQuality.Mode.MOBILE_OPTIMIZED:
+		return
+	if mode==RenderQuality.Mode.MOBILE_OPTIMIZED:
+		set_mobile_profile(1 if mobile_profile<0 else mobile_profile)
+	else:
+		var selected_mode:=RenderQuality.auto_mode() if mode==RenderQuality.Mode.AUTO else mode
+		graphics_options.merge(RenderQuality.preset(2 if selected_mode==RenderQuality.Mode.ULTRA else 1),true)
+		if mobile_profile>=0:
+			set_mobile_profile(-1)
+		else:
+			_apply_graphics_profile()
+	render_quality_mode=mode as RenderQuality.Mode
 	_save_graphics()
+	ui.lobby.refresh()
+
+
+func set_performance_overlay_enabled(on:bool) -> void:
+	performance_overlay_enabled=on
+	record.set_value("graphics","performance_overlay",on)
+	ui.lobby.refresh()
+	_save_preferences()
+
+
+func set_graphics_preset(index: int) -> void:
+	if index==1 or index==2:
+		set_render_quality_mode(index)
+		return
+	if RenderQuality.is_mobile_profile():
+		return
+	render_quality_mode=RenderQuality.Mode.CUSTOM
+	graphics_options.merge(RenderQuality.preset(index), true)
+	if mobile_profile>=0:
+		set_mobile_profile(-1)
+	else:
+		_apply_graphics_profile()
+	_save_graphics()
+	ui.lobby.refresh()
 
 
 func set_graphics_option(key: String, index: int) -> void:
@@ -1099,12 +1156,16 @@ func set_graphics_option(key: String, index: int) -> void:
 	if RenderQuality.DEFAULT_DISPLAY.has(key):
 		RenderQuality.apply_display(get_window(), _active_graphics())
 	else:
+		if mobile_profile<0:
+			render_quality_mode=RenderQuality.Mode.CUSTOM
 		_apply_graphics_profile()
 	_save_graphics()
+	ui.lobby.refresh()
 
 
 func _save_graphics() -> void:
 	record.set_value("settings", "graphics_schema", RenderQuality.GRAPHICS_SCHEMA)
+	record.set_value("graphics","quality_mode",render_quality_mode)
 	for key in graphics_options:
 		record.set_value("graphics", key, graphics_options[key])
 	ui.graphics_menu.refresh()
@@ -1118,7 +1179,13 @@ func _active_graphics() -> Dictionary:
 func set_mobile_profile(profile: int) -> void:
 	if profile < -1 or profile >= RenderQuality.MOBILE_NAMES.size() or (profile < 0 and RenderQuality.is_mobile_profile()):
 		return
+	var was_mobile:=mobile_profile>=0
 	mobile_profile = profile
+	if profile>=0:
+		render_quality_mode=RenderQuality.Mode.MOBILE_OPTIMIZED
+	elif was_mobile:
+		render_quality_mode=RenderQuality.Mode.CUSTOM
+	record.set_value("graphics","quality_mode",render_quality_mode)
 	record.set_value("mobile_graphics", "profile", profile)
 	RenderQuality.apply_display(get_window(), _active_graphics())
 	_apply_graphics_profile()
@@ -1156,6 +1223,8 @@ func _apply_graphics_profile() -> void:
 	_miami_resolution.forget()
 	var options := _active_graphics()
 	RenderQuality.apply_viewport(get_viewport(), options)
+	RenderQuality.apply_device_budgets(options)
+	CarPaint.set_quality(int(options.get("high_end",1)))
 	world.apply_night_profile(options)
 	camera.far = RenderQuality.MOBILE_FAR[mobile_profile] if mobile_profile >= 0 else RenderQuality.RACE_FAR_PC
 	_sync_headlight_quality()
@@ -1175,6 +1244,8 @@ func _sync_headlight_quality() -> void:
 	if vehicle_rig and vehicle_rig._golf_rear_lamps:
 		vehicle_rig._golf_rear_lamps.set_pc_spill(world._pc_ultra)
 	if is_instance_valid(low_beams):
+		if low_beams.has_method("set_traffic_side"):
+			low_beams.call("set_traffic_side",world.miami)
 		low_beams.configure_pc_rear(world._pc_ultra,vehicle_rig._golf_rear_lamps != null)
 		low_beams.update_pc_rear(brake_input, dynamics.reverse_engaged)
 		low_beams.set_detailed(mobile_profile < 0 and graphics_options["high_end"] == 2 and graphics_options["shadows"] > 0
@@ -1367,9 +1438,82 @@ func _apply_endless_budgets() -> void:
 
 
 func _start_from_menu() -> void:
+	if state=="warming":
+		return
 	if lan and lan.is_active():
 		_leave_lan()
 	_start(true)
+	if state=="intro" and not _lan_driving:
+		_warm_first_race_views()
+
+
+func _warm_first_race_views() -> void:
+	# The actual scene/camera is rendered behind a loading card at the grid.
+	# Warm real initial road / car / fog / optical pipelines, not a second map.
+	if DisplayServer.get_name()=="headless" or smoke or not capture_path.is_empty() or mobile_profile>=0:
+		return
+	if not RenderingServer.render_loop_enabled or RenderingServer.get_rendering_device()==null or RenderingServer.get_current_rendering_method()!="forward_plus":
+		return
+	if int(graphics_options.get("high_end",0))<1:
+		return
+	var key:="%s/%s/%s/%s/%s/%s/%s/%s" % [world.miami,world.endless,selected,graphics_options.high_end,
+		graphics_options.shadows,graphics_options.aa,graphics_options.fog,graphics_options.glow]
+	if _race_warm_keys.has(key):
+		return
+	var original_time:float=day_night.elapsed
+	var before:=Engine.get_frames_drawn()
+	var start:=Time.get_ticks_msec()
+	state="warming"
+	_warm_skip_intro=false
+	race_warmup=CanvasLayer.new()
+	race_warmup.name="RacePipelineWarmup"
+	race_warmup.layer=31
+	add_child(race_warmup)
+	var card:=ColorRect.new()
+	card.color=Color("#060c15")
+	race_warmup.add_child(card)
+	card.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var title:=Label.new()
+	title.text="NIGHTSHIFT     /     PRÉPARATION DU RENDU"
+	title.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	title.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	title.add_theme_font_override("font",label_font)
+	title.add_theme_font_size_override("font_size",23)
+	title.add_theme_color_override("font_color",Color("#9be6ef"))
+	card.add_child(title)
+	title.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var phases:=[original_time,150.0,76.0]
+	var warmed:=0
+	var monitor:=Performance.PIPELINE_COMPILATIONS_DRAW
+	var initial_draw_pipelines:=int(Performance.get_monitor(monitor))
+	for phase:float in phases:
+		day_night.elapsed=phase
+		_apply_day_night(true)
+		world.update_visuals(station,speed,false,false)
+		var frame:=Engine.get_frames_drawn()
+		while state=="warming" and Engine.get_frames_drawn()<=frame and Time.get_ticks_msec()-start<850:
+			await get_tree().process_frame
+		if Engine.get_frames_drawn()>frame:
+			warmed+=1
+		if state!="warming" or Time.get_ticks_msec()-start>=850:
+			break
+	if is_instance_valid(race_warmup):
+		race_warmup.queue_free()
+		race_warmup=null
+	if state!="warming":
+		return
+	day_night.elapsed=original_time
+	_apply_day_night(true)
+	if warmed>=2:
+		if _race_warm_keys.size()>=24:
+			_race_warm_keys.erase(_race_warm_keys.keys()[0])
+		_race_warm_keys[key]=true
+	set_meta("last_race_warmup",{"frames":Engine.get_frames_drawn()-before,"phases":warmed,
+		"draw_pipelines":int(Performance.get_monitor(monitor))-initial_draw_pipelines})
+	state="intro"
+	_advance_intro(0.0)
+	if _warm_skip_intro:
+		_skip_intro()
 
 
 func _start(with_intro: bool = false) -> void:

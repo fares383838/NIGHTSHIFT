@@ -11,6 +11,7 @@ uniform vec3 sun_dir = vec3(-.42,.104,-.902);
 uniform vec3 moon_dir = vec3(.56,.34,.755);
 uniform bool use_global_cycle = false;
 uniform bool mobile = false;
+uniform bool sun_lens = false;
 global uniform vec4 nightshift_sky_cycle;
 global uniform vec3 nightshift_sky_sun;
 global uniform vec3 nightshift_sky_moon;
@@ -93,6 +94,13 @@ void sky() {
 		// Static, low-frequency reflection/ambient content: no star/cirrus
 		// details or hot disk fireflies reflected back into a game window.
 		COLOR = air*.49 + vec3(.21,.14,.091)*aureole*(1.0-night) + vec3(.029,.053,.085)*lunar_halo*night;
+#if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
+		if (sun_lens && !mobile) {
+			// Diffuse radiance from the full state, not the over-bright sun disk.
+			COLOR = air*.68 + vec3(.22,.158,.121)*aureole*(1.0-night)
+				+ vec3(.036,.054,.084)*lunar_halo*night;
+		}
+#endif
 	} else {
 		// Two sheets at different altitudes. The lower Atlantic cumulus has
 		// billowy dense bases, lit edges and eroded detail; the higher cirrus
@@ -147,9 +155,28 @@ void sky() {
 		float sun_disk = smoothstep(.99969,.99995,sun_facing);
 		float broad_glow = pow(sun_facing,11.5);
 		vec3 sun_core = mix(mix(vec3(2.15,1.10,.36),vec3(2.10,1.30,.64),dawn),vec3(3.21,3.0,2.47),day);
-		air += sun_core*sun_disk*sun_visible*(1.0-.91*cumulus-.15*cirrus);
-		air += mix(vec3(.38,.132,.029),vec3(.16,.18,.17),day)*aureole*sun_visible*(1.0-.72*cumulus);
-		air += vec3(.16,.065,.018)*broad_glow*sun_visible*(1.0-day)*(1.0-.66*cumulus);
+#if CURRENT_RENDERER == RENDERER_FORWARD_PLUS
+		if (sun_lens && !mobile) {
+			// Finite solar disc and a normalized forward-scattering phase.
+			// Keep the glancing warmth near the sun, not as a screen tint.
+			float delta = max(0.0,1.0-sun_facing);
+			float aa = max(fwidth(sun_facing)*.64,.0000018);
+			float physical_disc = 1.0-smoothstep(max(0.0,.000020-aa),.000020+aa,delta);
+			float g = mix(.935,.89,day);
+			float d0 = (1.0-g)*(1.0-g);
+			float mie = pow(d0/(d0+2.0*g*delta),1.5);
+			float transmit = (1.0-.90*cumulus)*(1.0-.19*cirrus);
+			vec3 aureole_color = mix(vec3(.88,.315,.075),vec3(.42,.51,.63),day);
+			air += sun_core*2.35*physical_disc*sun_visible*transmit;
+			air += aureole_color*(.69*mie+.11*aureole)*sun_visible*(1.0-.76*cumulus);
+			air += vec3(.161,.075,.025)*broad_glow*sun_visible*(1.0-day)*(1.0-.68*cumulus);
+		} else
+#endif
+		{
+			air += sun_core*sun_disk*sun_visible*(1.0-.91*cumulus-.15*cirrus);
+			air += mix(vec3(.38,.132,.029),vec3(.16,.18,.17),day)*aureole*sun_visible*(1.0-.72*cumulus);
+			air += vec3(.16,.065,.018)*broad_glow*sun_visible*(1.0-day)*(1.0-.66*cumulus);
+		}
 
 		float moon_visible = smoothstep(.20,.92,night)*smoothstep(-.01,.07,moon_v.y);
 		float moon_disk = smoothstep(.99976,.99992,moon_facing);

@@ -1,10 +1,12 @@
 extends RefCounted
 
-const PRESET_NAMES := ["PC Moyen", "PC Élevé", "PC Ultra"]
+const PRESET_NAMES := ["PC Performance", "PC Élevé", "PC Ultra"]
+enum Mode { AUTO, HIGH, ULTRA, MOBILE_OPTIMIZED, CUSTOM }
+const MODE_NAMES := ["Auto", "PC Élevé", "PC Ultra", "Mobile Optimisé", "Personnalisé"]
 const OPTIONS := {
 	"scale": ["Auto", "60 %", "75 %", "85 %", "100 %"],
 	"shadows": ["Désactivées", "Basses", "Élevées"],
-	"aa": ["Désactivé", "MSAA 2×", "MSAA 4×", "MSAA 8×", "FXAA"],
+	"aa": ["Désactivé", "MSAA 2×", "MSAA 4×", "MSAA 8×", "FXAA", "TAA", "SMAA"],
 	"glow": ["Désactivé", "Activé"],
 	"fog": ["Désactivée", "Activée"],
 	"high_end": ["Désactivés", "Reflets", "Complets"],
@@ -16,8 +18,10 @@ const OPTIONS := {
 const DEFAULT_DISPLAY := {"fps": 1, "vsync": 1, "fullscreen": 0}
 const SCALES := [1.0, 0.60, 0.75, 0.85, 1.0]
 const MSAA_LEVELS := [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X, Viewport.MSAA_8X,
-	Viewport.MSAA_DISABLED]
+	Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED]
 const AA_FXAA := 4
+const AA_TAA := 5
+const AA_SMAA := 6
 const RACE_FAR_PC := 10000.0
 const RACE_FAR_MOBILE := 2500.0
 const MOBILE_NAMES := ["Faible", "Moyen", "Élevé"]
@@ -25,9 +29,10 @@ const MOBILE_FAR := [1500.0, 2000.0, RACE_FAR_MOBILE]
 const MOBILE_SCALE := [0.60, 0.75, 0.85]
 const MOBILE_TRAFFIC := [8, 12, 16]
 const MOBILE_OPPOSING := [6, 9, 12]
-const GRAPHICS_SCHEMA := 2
+const GRAPHICS_SCHEMA := 3
 const FPS_LIMITS := [30, 60, 120, 0]
-const SSR_RACE_STEPS := 192
+const SSR_RACE_STEPS := 80
+static var _global_profile_key := Vector3i(-1,-1,-1)
 static var _night_grade: ImageTexture3D
 static var _dusk_grade: GradientTexture1D
 
@@ -41,35 +46,60 @@ static func preset(index: int) -> Dictionary:
 		0:
 			return {"scale": 2, "shadows": 0, "aa": 0, "glow": 0, "fog": 1, "motion_blur": 0, "high_end": 0}
 		2:
-			return {"scale": 4, "shadows": 2, "aa": 3, "glow": 1,
+			return {"scale": 4, "shadows": 2, "aa": AA_TAA, "glow": 1,
 				"fog": 1, "motion_blur": 1, "high_end": 2}
 		_:
-			return {"scale": 3, "shadows": 1, "aa": 1, "glow": 1,
+			return {"scale": 0, "shadows": 2, "aa": AA_SMAA, "glow": 1,
 				"fog": 1, "motion_blur": 1, "high_end": 1}
 
 
-static func saved_options(record: ConfigFile) -> Dictionary:
-	var defaults := preset(2)
-	if record.has_section_key("settings", "graphics_fluid"):
-		defaults = preset(0 if record.get_value("settings", "graphics_fluid") else 2)
-	defaults.merge(DEFAULT_DISPLAY)
-	defaults["fps"] = 3
-	defaults["vsync"] = 0
-	for key in defaults:
-		var saved: Variant = record.get_value("graphics", key, defaults[key])
-		if saved is int and saved >= 0 and saved < OPTIONS[key].size():
-			defaults[key] = saved
-	# An old, saved Quality preset had 4× MSAA. Preserve custom 4× configurations.
-	var old_graphics := int(record.get_value("settings", "graphics_schema", 1)) < GRAPHICS_SCHEMA
-	if old_graphics and defaults["aa"] == 2:
-		var quality := preset(2)
-		var was_quality := true
-		for key in quality:
-			if key != "aa" and defaults[key] != quality[key]:
-				was_quality = false
+static func auto_mode() -> int:
+	if is_mobile_profile():
+		return Mode.MOBILE_OPTIMIZED
+	var discrete := RenderingServer.get_video_adapter_type()==RenderingDevice.DEVICE_TYPE_DISCRETE_GPU
+	return Mode.ULTRA if discrete and RenderingServer.get_current_rendering_method()=="forward_plus" else Mode.HIGH
+
+
+static func saved_mode(record: ConfigFile) -> int:
+	if is_mobile_profile():
+		return Mode.MOBILE_OPTIMIZED
+	var saved: Variant=record.get_value("graphics","quality_mode",-1)
+	if saved is int and saved>=Mode.AUTO and saved<=Mode.CUSTOM:
+		return saved
+	if int(record.get_value("mobile_graphics","profile",-1))>=0:
+		return Mode.MOBILE_OPTIMIZED
+	if not record.has_section("graphics") and not record.has_section_key("settings","graphics_fluid"):
+		return Mode.AUTO
+	# Earlier release presets had no separate mode key. Migrate exact
+	# preset choices, not a player's deliberate custom AA/scale overrides.
+	var old_ultra:={"scale":4,"shadows":2,"aa":3,"glow":1,"fog":1,"motion_blur":1,"high_end":2}
+	var old_high:={"scale":3,"shadows":1,"aa":1,"glow":1,"fog":1,"motion_blur":1,"high_end":1}
+	for test:Dictionary in [old_ultra,old_high]:
+		var match_all:=true
+		for key in test:
+			if record.get_value("graphics",key,-1)!=test[key]:
+				match_all=false
 				break
-		if was_quality:
-			defaults["aa"] = quality["aa"]
+		if match_all:
+			return Mode.ULTRA if test==old_ultra else Mode.HIGH
+	return Mode.CUSTOM
+
+
+static func saved_options(record: ConfigFile) -> Dictionary:
+	var mode:=saved_mode(record)
+	var defaults:=preset(1)
+	if record.has_section_key("settings", "graphics_fluid"):
+		defaults=preset(0 if record.get_value("settings", "graphics_fluid") else 2)
+	defaults.merge(DEFAULT_DISPLAY)
+	defaults["fps"]=3
+	defaults["vsync"]=0
+	for key in defaults:
+		var saved: Variant=record.get_value("graphics",key,defaults[key])
+		if saved is int and saved>=0 and saved<OPTIONS[key].size():
+			defaults[key]=saved
+	if mode in [Mode.AUTO,Mode.HIGH,Mode.ULTRA]:
+		var pc_mode:=auto_mode() if mode==Mode.AUTO else mode
+		defaults.merge(preset(2 if pc_mode==Mode.ULTRA else 1),true)
 	return defaults
 
 
@@ -104,11 +134,38 @@ static func apply_viewport(viewport: Viewport, options: Dictionary) -> void:
 		var long_edge := maxf(float(maxi(size.x, size.y)), 1.0)
 		viewport.scaling_3d_scale = minf(MOBILE_SCALE[profile], minf(1.0, 1440.0 / long_edge))
 	var aa: int = options["aa"]
+	var native:=RenderingServer.get_current_rendering_method()=="forward_plus" and not mobile
+	viewport.use_taa=native and aa==AA_TAA
+	var compatibility:=RenderingServer.get_current_rendering_method()=="gl_compatibility"
+	if (aa==AA_TAA or aa==AA_SMAA) and not native:
+		aa=0 if mobile else (1 if compatibility else AA_FXAA)
+	if aa==AA_FXAA and compatibility:
+		aa=0 if mobile else 1
 	viewport.msaa_3d = MSAA_LEVELS[aa]
-	viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if aa == AA_FXAA else Viewport.SCREEN_SPACE_AA_DISABLED
+	if not compatibility:
+		viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if aa==AA_SMAA else (
+			Viewport.SCREEN_SPACE_AA_FXAA if aa==AA_FXAA else Viewport.SCREEN_SPACE_AA_DISABLED)
 	viewport.anisotropic_filtering_level = [Viewport.ANISOTROPY_2X, Viewport.ANISOTROPY_4X, Viewport.ANISOTROPY_8X][profile] if mobile else Viewport.ANISOTROPY_16X
 	viewport.use_occlusion_culling = false
-	viewport.mesh_lod_threshold = [3.0, 2.0, 1.0][profile] if mobile else 0.0
+	viewport.mesh_lod_threshold = [3.0,2.0,1.0][profile] if mobile else (.85 if int(options["high_end"])==2 else 1.15)
+
+
+static func apply_device_budgets(options: Dictionary) -> void:
+	var mobile:=int(options.get("mobile_profile",-1))>=0
+	var native:=RenderingServer.get_current_rendering_method()=="forward_plus"
+	if RenderingServer.get_rendering_device()==null or not native:
+		return
+	var level:=int(options["high_end"]) if not mobile else 0
+	var shadow_level:=int(options["shadows"])
+	var key:=Vector3i(int(mobile),level,shadow_level)
+	if key==_global_profile_key:
+		return
+	_global_profile_key=key
+	var atlas:=1024 if mobile or shadow_level==0 else (4096 if level==2 and shadow_level==2 else 2048)
+	RenderingServer.directional_shadow_atlas_set_size(atlas,true)
+	RenderingServer.directional_soft_shadow_filter_set_quality(
+		RenderingServer.SHADOW_QUALITY_SOFT_HIGH if atlas==4096 else RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+	RenderingServer.environment_glow_set_use_bicubic_upscale(not mobile and level>=1)
 
 
 static func apply_display(window: Window, options: Dictionary) -> void:
@@ -159,8 +216,8 @@ static func apply(environment: Environment, sun: DirectionalLight3D, options: Di
 	environment.ssil_radius = 3.5
 	environment.ssil_intensity = 0.24 if cinematic else 0.38
 	environment.ssil_normal_rejection = 0.75
-	environment.ssr_enabled = forward_plus and high_end >= 1
-	environment.ssr_max_steps = (128 if lobby else SSR_RACE_STEPS) if cinematic else 72
+	environment.ssr_enabled = cinematic and not lobby
+	environment.ssr_max_steps = SSR_RACE_STEPS if cinematic else 48
 	environment.ssr_fade_in = 0.07
 	environment.ssr_fade_out = 2.3
 	environment.ssr_depth_tolerance = 0.13 if cinematic else 0.21
@@ -186,8 +243,8 @@ static func apply(environment: Environment, sun: DirectionalLight3D, options: Di
 		environment.ambient_light_energy = 0.54
 	if sun:
 		sun.shadow_enabled = shadows > 0
-		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if mobile or shadows == 1 else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-		sun.directional_shadow_max_distance = 42.0 if shadows == 1 else (65.0 if mobile or lobby else 145.0)
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if cinematic and shadows==2 and not lobby else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_max_distance = 42.0 if shadows == 1 else (65.0 if mobile or lobby else (155.0 if cinematic else 118.0))
 		sun.directional_shadow_blend_splits = true
 		if not lobby:
 			sun.light_volumetric_fog_energy = 0.65

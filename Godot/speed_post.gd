@@ -11,6 +11,7 @@ var _line_material: ShaderMaterial
 var profile := -1
 var _native_mobile := false
 var _render_mobile := false
+var _native_cinematic := false
 
 
 func build(mobile: bool) -> void:
@@ -43,12 +44,19 @@ func set_enabled(enabled: bool) -> void:
 		_screen.hide()
 
 
-func update_speed(speed: float, running: bool, cockpit: bool) -> void:
-	_lines.visible = running and not cockpit and speed > 240.0 / 3.6
+func update_speed(speed: float, running: bool, cockpit: bool, cinematic := false) -> void:
+	var native := cinematic and not _native_mobile and profile < 0
+	if native != _native_cinematic:
+		_native_cinematic = native
+		_amount = 0.0
+		_material.set_shader_parameter("cinematic",native)
+	var kmh := speed * 3.6
+	var lines_begin := 220.0 if native else 240.0
+	_lines.visible = running and not cockpit and kmh > lines_begin
 	if _lines.visible:
-		_line_material.set_shader_parameter("sparse", profile >= 0)
-		_line_material.set_shader_parameter("strength", smoothstep(240.0, 315.0, speed * 3.6)
-			* (0.11 if profile == 0 else (0.18 if profile >= 0 else 0.25)))
+		_line_material.set_shader_parameter("sparse", profile >= 0 or native)
+		_line_material.set_shader_parameter("strength",smoothstep(lines_begin,310.0 if native else 315.0,kmh)
+			* (.12 if native else (0.11 if profile == 0 else (0.18 if profile >= 0 else 0.25))))
 	# Low never makes a costly GPU screen copy. Its thin speed marks are
 	# independent of blur; on Medium/High the cheaper pass starts much later.
 	if not _enabled or not running or profile==0:
@@ -59,12 +67,17 @@ func update_speed(speed: float, running: bool, cockpit: bool) -> void:
 	if _render_mobile!=mobile_view:
 		_render_mobile=mobile_view
 		_material.set_shader_parameter("mobile",mobile_view)
-	var target := SpeedFeel.peripheral_blur(speed)
+	# Under 220 there is no Ultra screen copy or residual vignette.
+	if native and kmh <= 220.0:
+		_amount = 0.0
+		_screen.hide()
+		return
+	var target := smoothstep(220.0,306.0,kmh)*.82 if native else SpeedFeel.peripheral_blur(speed)
 	if mobile_view:
-		target*=smoothstep(180.0,245.0,speed*3.6)*.67
+		target*=smoothstep(180.0,245.0,kmh)*.67
 	var response := 10.0 if target > _amount else 7.0
 	_amount = lerpf(_amount, target, 1.0 - exp(-get_process_delta_time() * response))
-	_screen.visible = _amount > 0.014
+	_screen.visible = _amount > (0.003 if native else 0.014)
 	if _screen.visible:
 		_material.set_shader_parameter("amount", _amount)
 		_material.set_shader_parameter("cockpit", cockpit)

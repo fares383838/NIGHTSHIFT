@@ -51,7 +51,7 @@ func build(controller) -> void:
 	var platforms: HBoxContainer = ui._row(7)
 	stack.add_child(platforms)
 	for profile in range(-1, Quality.MOBILE_NAMES.size()):
-		var title: String = "PC" if profile < 0 else "Mobile · " + Quality.MOBILE_NAMES[profile]
+		var title: String = "PC" if profile < 0 else ("Mobile · Optimisé" if profile == 1 else "Mobile · " + Quality.MOBILE_NAMES[profile])
 		var select_profile: Button = ui._button(title, game.set_mobile_profile.bind(profile), 19, 42)
 		select_profile.name = "ProfilePC" if profile < 0 else "ProfileMobile%d" % profile
 		select_profile.toggle_mode = true
@@ -169,9 +169,9 @@ func _add_option(parent: VBoxContainer, key: String) -> void:
 	for value in Quality.OPTIONS[key]:
 		choice.add_item(value)
 	if key == "high_end":
-		choice.tooltip_text = "Reflets active le SSR et les ombres de contact. Complets ajoute la brume volumétrique, le SSIL et les reflets locaux."
+		choice.tooltip_text = "Le profil Ultra active le SSR et la brume volumétrique sur Forward+."
 	elif key == "aa":
-		choice.tooltip_text = "PC Ultra utilise le MSAA 8×. Sélectionne FXAA si ton matériel ne gère pas le MSAA 8×."
+		choice.tooltip_text = "PC Ultra utilise le TAA sans MSAA. PC Élevé utilise le SMAA."
 	choice.item_selected.connect(func(index: int) -> void: game.set_graphics_option(key, index))
 	row.add_child(choice)
 	choices[key] = choice
@@ -214,8 +214,7 @@ func refresh() -> void:
 		matched = matched or selected
 	if mobile:
 		var profile: int = game.mobile_profile
-		preset_status.text = "Cible %d i/s   ·   Visibilité %.1f km   ·   Vue arrière au bouton" % [
-			60 if profile == 2 else 30, Quality.MOBILE_FAR[profile] / 1000.0]
+		preset_status.text = "Limite 60 i/s   ·   Distance de rendu %.1f km" % [Quality.MOBILE_FAR[profile] / 1000.0]
 	else:
 		preset_status.text = " " if matched else "Personnalisé"
 	for key in choices:

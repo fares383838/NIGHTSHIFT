@@ -48,6 +48,14 @@ var _miami_base_sat := 1.025
 var _miami_base_agx := 1.20
 var _miami_shadow_defaults := Vector4(145.0,.1,.2,.5)
 const MIAMI_PROBE_COOLDOWN_MS := 15000
+const MIAMI_SKY_SAMPLE_COUNT := 12
+var _miami_radiance_index := -1
+var _miami_probe_weights := Vector3.ZERO
+var _miami_probe_strength := .19
+const MIAMI_MIST_SPACING := 240.0
+var _miami_mist: Array[FogVolume] = []
+var _miami_mist_material: FogMaterial
+var _miami_mist_cells := Vector2i(-2147483648,-2147483648)
 var _miami_native_fx := false
 var _miami_gpu_budget := false
 var _miami_probe: ReflectionProbe
@@ -91,6 +99,8 @@ func select_route(infinite: bool, session_seed: int = 0, director: Callable = Ca
 	_brickell_contact.reset()
 	_miami_probe_chapter = -2147483648
 	_miami_probe_at = -INF
+	_miami_radiance_index = -1
+	_reset_miami_mist()
 	if is_instance_valid(_miami_probe):
 		_miami_probe.hide()
 	_stream_limit = 0.0
@@ -177,6 +187,7 @@ var _wet_infinite: ShaderMaterial
 var _fixed_deck: MeshInstance3D
 var _night_rim: DirectionalLight3D
 var _rim_fog_base := 1.0
+var _rim_specular_base := .5
 var _pc_probes: Array[ReflectionProbe] = []
 var _pc_capture_cells := PackedInt64Array([-1,-1])
 var _pc_ultra := false
@@ -409,6 +420,8 @@ func update_visuals(station: float, speed: float, running: bool, cockpit: bool) 
 		if miami and endless:
 			if _miami_native_fx:
 				_position_miami_probe(station_origin + station)
+				if _night_environment.environment.volumetric_fog_enabled:
+					_position_miami_mist(station_origin + station)
 		else:
 			_position_pc_probes(station)
 		if endless:
@@ -427,7 +440,7 @@ func update_visuals(station: float, speed: float, running: bool, cockpit: bool) 
 			for light in _street_lights:
 				light.shadow_enabled = absf(float(light.get_meta("station")) - station) < 110.0
 	if is_instance_valid(_speed_post):
-		_speed_post.update_speed(speed, running, cockpit)
+		_speed_post.update_speed(speed, running and is_visible_in_tree(), cockpit, _pc_ultra)
 
 func _position_pc_probes(station: float) -> void:
 	# Overlapping capture volumes stay still until the car reaches the next cell.
@@ -472,21 +485,79 @@ func _position_miami_probe(at: float) -> void:
 		_miami_probe.size = Vector3(205,74,290)
 		_miami_probe.max_distance = 195.0
 		_miami_probe.intensity = .19
-		_miami_probe.blend_distance = 16.0
+		_miami_probe.blend_distance = 24.0
 		_miami_probe.enable_shadows = false
 		_miami_probe.box_projection = true
 		_miami_probe.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
-		_miami_probe.mesh_lod_threshold = 3.0
+		_miami_probe.mesh_lod_threshold = 3.7
 		_miami_probe.cull_mask = 0xfffff ^ Miami.SEA_LAYER
 		_miami_probe.reflection_mask = 0xfffff ^ Miami.SEA_LAYER
 		_miami_probe.update_mode = ReflectionProbe.UPDATE_ONCE
 		_miami_probe.hide()
 		add_child(_miami_probe)
+	var city := chapter.x == Voyage.B.CITY
+	_miami_probe.size = Vector3(205,74,290) if city else Vector3(155,57,250)
+	_miami_probe.max_distance = 184.0 if city else 159.0
+	_miami_probe_strength = .24 if city else .18
+	_miami_probe.intensity = _miami_probe_strength
+	_miami_probe_weights = _miami_phase_weights()
 	_miami_probe_at = anchor
 	_miami_probe_chapter = chapter.y
 	_miami_probe_last_ms = now
-	_miami_probe.position = point_at(anchor-station_origin,18.0)+Vector3.UP*17.0
+	_miami_probe.position = point_at(anchor-station_origin,17.0 if city else -13.0)+Vector3.UP*(17.0 if city else 9.0)
 	_miami_probe.show()
+
+func _miami_phase_weights() -> Vector3:
+	if _day_active and not _day_state.is_empty():
+		return Vector3(float(_day_state.daylight),float(_day_state.twilight),float(_day_state.night))
+	return Vector3(0,1,0)
+
+func _reset_miami_mist() -> void:
+	_miami_mist_cells = Vector2i(-2147483648,-2147483648)
+	for volume in _miami_mist:
+		volume.hide()
+
+func _position_miami_mist(at: float) -> void:
+	# Two local, soft ellipsoids: shared material, no shader texture reads,
+	# neither placed over the drivable lanes. No camera-following volume.
+	var first := floori(at / MIAMI_MIST_SPACING)
+	for cell in range(first,first+2):
+		var slot := posmod(cell,2)
+		if _miami_mist_cells[slot] == cell:
+			continue
+		_miami_mist_cells[slot] = cell
+		var anchor := (float(cell)+.51)*MIAMI_MIST_SPACING
+		var sector := _miami_voyage.itinerary.chapter(floori(anchor/Route.LENGTH)).x
+		if sector not in [Voyage.B.COAST,Voyage.B.CITY]:
+			if not _miami_mist.is_empty():
+				_miami_mist[slot].hide()
+			continue
+		if _miami_mist.is_empty():
+			_miami_mist_material = FogMaterial.new()
+			_update_miami_mist_phase(_miami_phase_weights())
+			for i in 2:
+				var volume := FogVolume.new()
+				volume.name = "MiamiShoreMist%d" % i
+				volume.shape = RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID
+				volume.material = _miami_mist_material
+				volume.hide()
+				add_child(volume)
+				_miami_mist.append(volume)
+		var volume := _miami_mist[slot]
+		var local_at := anchor-station_origin
+		var city := sector == Voyage.B.CITY
+		var offset := (116.0 if city else -91.0)+(float(posmod(cell,3))-1.0)*7.0
+		var heading := tangent_at(local_at).slide(Vector3.UP).normalized()
+		volume.size = Vector3(62,19,166) if city else Vector3(76,15,184)
+		volume.transform = Transform3D(Basis.looking_at(heading,Vector3.UP),
+			point_at(local_at,offset)+Vector3.UP*(-3.0 if city else -5.0))
+		volume.show()
+
+func _update_miami_mist_phase(weights: Vector3) -> void:
+	if _miami_mist_material == null:
+		return
+	_miami_mist_material.density = Vector3(.0007,.00175,.00116).dot(weights)
+	_miami_mist_material.albedo = Color("#dce8f1")*weights.x+Color("#e6bc9d")*weights.y+Color("#849fc4")*weights.z
 
 const SECTOR_BRIGHTNESS := [1.0,.96,.57,.89,.49]
 const SECTOR_FOG := [Color("#d9a4bd"),Color("#bea7cf"),Color("#738099"),Color("#ceabc4"),Color("#85759d")]
@@ -547,6 +618,7 @@ func install_night_lighting(environment: Environment, key: DirectionalLight3D, r
 	_night_key.light_specular = 0.28
 	_night_rim = rim.duplicate(0) as DirectionalLight3D
 	_rim_fog_base = _night_rim.light_volumetric_fog_energy
+	_rim_specular_base = _night_rim.light_specular
 	_night_rim.name = rim.name
 	_night_rim.light_color = Color("#9cb7f3")
 	_night_rim.light_specular = 0.32
@@ -599,6 +671,7 @@ func apply_night_profile(options: Dictionary) -> void:
 	_night_key.light_energy = 0.76 if mobile else 0.27
 	_night_rim.light_energy = 0.56 if mobile else 0.21
 	_night_rim.light_volumetric_fog_energy = _rim_fog_base
+	_night_rim.light_specular = _rim_specular_base
 	# A reused directional light retains edited cascade fractions even when
 	# the quality preset restores its range. Restore the authored split first.
 	_night_key.directional_shadow_split_1 = _sun_shadow_splits.x
@@ -671,6 +744,8 @@ func apply_night_profile(options: Dictionary) -> void:
 	if not _miami_native_fx and is_instance_valid(_miami_probe):
 		_miami_probe.hide()
 		_miami_probe_chapter = -2147483648
+	if not _miami_native_fx or not _night_environment.environment.volumetric_fog_enabled:
+		_reset_miami_mist()
 	_baseline_ambient = _night_environment.environment.ambient_light_energy
 	_baseline_fog = _night_environment.environment.fog_light_color
 	_baseline_depth = _night_environment.environment.fog_depth_end
@@ -698,12 +773,12 @@ func _configure_brickell_profile(options: Dictionary) -> void:
 	var env := _night_environment.environment
 	env.ssao_enabled = false
 	if _brickell_ssao_allowed:
-		env.ssao_radius = .88 if effects == 2 else .72
-		env.ssao_power = 1.34
-		env.ssao_detail = .80
-		env.ssao_horizon = .08
-		env.ssao_sharpness = .94
-		env.ssao_light_affect = .08
+		env.ssao_radius = 1.02 if effects == 2 else .78
+		env.ssao_power = 1.40
+		env.ssao_detail = .94
+		env.ssao_horizon = .084
+		env.ssao_sharpness = .93
+		env.ssao_light_affect = .10
 	_brickell_visual_cell = BRICKELL_NO_CELL
 	_update_brickell_look()
 	_brickell_contact.sync(_miami_voyage,not _brickell_ssao_allowed,_brickell_contact_profile)
@@ -715,7 +790,7 @@ func _apply_brickell_ssao_budget(enabled: bool) -> void:
 		return
 	if enabled:
 		RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
-			true,.50,2,23.0,65.0)
+			true,.47,2,28.0,74.0)
 	else:
 		const KEY := "rendering/environment/ssao/"
 		RenderingServer.environment_set_ssao_quality(int(ProjectSettings.get_setting(KEY+"quality",2)),
@@ -755,11 +830,11 @@ func _update_brickell_look() -> void:
 	if env.ssil_enabled != use_ssil:
 		env.ssil_enabled = use_ssil
 	if use_ssil:
-		var bounce := .15*_brickell_weight
+		var bounce := .23*_brickell_weight
 		if not is_equal_approx(env.ssil_intensity,bounce):
 			env.ssil_intensity = bounce
 	if use_ao:
-		var amount := _brickell_weight*(1.55 if int(_profile_options.get("high_end",0)) == 2 else 1.28)
+		var amount := _brickell_weight*(1.72 if _miami_native_fx else 1.40)
 		if not is_equal_approx(env.ssao_intensity,amount):
 			env.ssao_intensity = amount
 
@@ -782,8 +857,14 @@ func _setup_day_resources() -> void:
 	if miami and endless:
 		if not _day_sky:
 			_day_sky = _cycle_sky(preload("res://miami_sky.gdshader"))
-		(_day_sky.sky_material as ShaderMaterial).set_shader_parameter("mobile",
-			_mobile or int(_profile_options.get("mobile_profile",-1))>=0)
+		var sky_mat := _day_sky.sky_material as ShaderMaterial
+		sky_mat.set_shader_parameter("mobile",_mobile or int(_profile_options.get("mobile_profile",-1))>=0)
+		sky_mat.set_shader_parameter("sun_lens",_miami_native_fx)
+		_miami_radiance_index = -1
+		if not _miami_native_fx:
+			# Restore the identical original sky texture and low-cost static IBL.
+			for uniform: StringName in [&"daylight",&"twilight",&"nightfall",&"dawn_mix",&"sun_dir",&"moon_dir"]:
+				sky_mat.set_shader_parameter(uniform,null)
 		env.sky = _day_sky
 	else:
 		# Keep the deployed day/night sky outside this Miami Endless preview.
@@ -841,8 +922,8 @@ func apply_day_night(values: Dictionary, force := false) -> void:
 	var sky_weights := Vector4(day,twilight,night,float(values.dawn))
 	var sun: Vector3 = values.sun_dir
 	var moon: Vector3 = values.fill_dir
-	# Global uniforms drive only the visible sky. The radiance cubemap is
-	# stationary and remains valid throughout the whole real-time cycle.
+	# Global uniforms drive the visible sky continuously. On PC Ultra only,
+	# a cheap 64px radiance cubemap separately steps through the same cycle.
 	RenderingServer.global_shader_parameter_set(&"nightshift_sky_cycle",sky_weights)
 	RenderingServer.global_shader_parameter_set(&"nightshift_sky_sun",sun)
 	RenderingServer.global_shader_parameter_set(&"nightshift_sky_moon",moon)
@@ -877,6 +958,16 @@ func apply_day_night(values: Dictionary, force := false) -> void:
 			_baseline_depth,_miami_native_fx,_brickell_weight,false)
 		MiamiDepthFog.apply_phase(env,Vector3(day,twilight,night),fog,sky_weights.w,_miami_fog_mobile)
 		_apply_miami_clear_daylight(env,day)
+		if _miami_native_fx:
+			_update_miami_radiance(float(values.get("phase",0.0)),sky_weights,sun,moon)
+			var weights := Vector3(day,twilight,night)
+			if env.volumetric_fog_enabled:
+				_update_miami_mist_phase(weights)
+			if is_instance_valid(_miami_probe) and _miami_probe.visible:
+				# A captured noon storefront shouldn't stay bright after dark.
+				# Crossfade stale captures to sky, never schedule another cube per tick.
+				var stale := smoothstep(.16,.88,weights.distance_to(_miami_probe_weights))
+				_miami_probe.intensity = _miami_probe_strength*lerpf(1.0,.13,stale)
 	if is_instance_valid(_day_water):
 		_day_water.set_shader_parameter("daylight",day)
 		_day_water.set_shader_parameter("twilight",twilight)
@@ -885,6 +976,19 @@ func apply_day_night(values: Dictionary, force := false) -> void:
 		_day_water.set_shader_parameter("sun_dir",sun)
 		_day_water.set_shader_parameter("moon_dir",moon)
 	_set_open_air_lamps(lamp,force)
+
+func _update_miami_radiance(phase: float, sky_weights: Vector4, sun: Vector3, moon: Vector3) -> void:
+	var index := posmod(floori(phase*MIAMI_SKY_SAMPLE_COUNT),MIAMI_SKY_SAMPLE_COUNT)
+	if _miami_radiance_index == index or _day_sky == null:
+		return
+	_miami_radiance_index = index
+	var mat := _day_sky.sky_material as ShaderMaterial
+	mat.set_shader_parameter("daylight",sky_weights.x)
+	mat.set_shader_parameter("twilight",sky_weights.y)
+	mat.set_shader_parameter("nightfall",sky_weights.z)
+	mat.set_shader_parameter("dawn_mix",sky_weights.w)
+	mat.set_shader_parameter("sun_dir",sun)
+	mat.set_shader_parameter("moon_dir",moon)
 
 func _apply_miami_clear_daylight(env: Environment, day: float) -> void:
 	# Leave warm sunsets, neon nights, the LAN clock and the actual sun vector

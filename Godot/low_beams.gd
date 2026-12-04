@@ -1,7 +1,7 @@
 extends Node3D
 ## A dipped beam with a projected cutoff and a wider near-field contribution.
 
-static var _cutoff_texture: ImageTexture
+static var _cutoff_patterns: Dictionary[int,ImageTexture] = {}
 var _spots: Array[SpotLight3D] = []
 var _reverse_pool: SpotLight3D
 var _rear_pool: SpotLight3D
@@ -11,6 +11,8 @@ var _has_dedicated_stops := false
 var _halogen := false
 var _running_light_power := 1.0
 var _base_beam_energy := 4.2
+var _detailed := false
+var _right_hand_traffic := false
 var _braking := false
 var _reversing := false
 
@@ -39,13 +41,28 @@ func build(width: float, length: float, halogen := false) -> void:
 
 
 func set_detailed(enabled: bool) -> void:
-	var projector := _beam_pattern() if enabled and not _halogen else null
-	_base_beam_energy = 2.8 if _halogen else (5.6 if enabled else 3.0)
-	for light in _spots:
-		light.shadow_enabled = enabled
+	_detailed = enabled and RenderingServer.get_current_rendering_method() == "forward_plus" and not OS.has_feature("mobile")
+	var projector := _beam_pattern(_right_hand_traffic,_halogen) if _detailed else null
+	_base_beam_energy = (4.4 if _halogen else 6.25) if _detailed else (2.8 if _halogen else 3.0)
+	for i in _spots.size():
+		var light := _spots[i]
+		var side := -1.0 if i==0 else 1.0
+		light.shadow_enabled = _detailed
 		light.light_projector = projector
+		light.spot_angle = 25.5 if _detailed and not _halogen else 24.0
+		light.light_volumetric_fog_energy = .21 if _detailed else .35
+		var aim := Vector3(side*.028,-.087 if _halogen else -.074,1.) if _detailed else Vector3(side*.038,-.081,1.)
+		light.basis = Basis.looking_at(aim,Vector3.UP)
 	_apply_front()
 
+
+## Road-side cutoff can change by map without spawning more lights.
+func set_traffic_side(right_hand: bool) -> void:
+	if _right_hand_traffic == right_hand:
+		return
+	_right_hand_traffic = right_hand
+	if _detailed:
+		set_detailed(true)
 
 func set_running_light_power(power: float) -> void:
 	var clamped := clampf(power, 0.0, 1.0)
@@ -105,21 +122,27 @@ func _apply_rear() -> void:
 		_rear_pool.light_energy = 2.1 if _braking else 0.35 * _running_light_power
 
 
-static func _beam_pattern() -> ImageTexture:
-	if _cutoff_texture != null:
-		return _cutoff_texture
-	const SIZE := 192
-	var image := Image.create_empty(SIZE, SIZE, false, Image.FORMAT_RGBA8)
+static func _beam_pattern(right_hand: bool = false, halogen: bool = false) -> ImageTexture:
+	var style := int(right_hand)+2*int(halogen)
+	if _cutoff_patterns.has(style):
+		return _cutoff_patterns[style]
+	const SIZE := 128
+	var image := Image.create_empty(SIZE,SIZE,false,Image.FORMAT_RGBA8)
 	for y in range(SIZE):
+		var vertical := float(y)/float(SIZE-1)
 		for x in range(SIZE):
-			var uv := Vector2(x, y) / float(SIZE - 1)
-			var horizontal := uv.x - 0.5
-			# Yokohama uses left-hand traffic, so the shoulder side gets the higher cutoff.
-			var cutoff := 0.40 + smoothstep(0.43, 0.56, uv.x) * 0.068
-			var edge := smoothstep(cutoff - 0.013, cutoff + 0.014, uv.y)
-			var hot_spot := exp(-14.0 * horizontal * horizontal - 34.0 * pow(uv.y - 0.56, 2.0))
-			var spill := 0.40 * exp(-6.0 * horizontal * horizontal - 12.0 * pow(uv.y - 0.63, 2.0))
-			var value := clampf(edge * (hot_spot * 0.73 + spill), 0.0, 1.0)
-			image.set_pixel(x, y, Color(value, value, value, 1.0))
-	_cutoff_texture = ImageTexture.create_from_image(image)
-	return _cutoff_texture
+			var lateral := float(x)/float(SIZE-1)
+			# Raise only the pavement shoulder lobe. Projector texture X follows
+			# the spotlight basis; right-hand traffic is the opposite profile.
+			var oriented := 1.0-lateral if right_hand else lateral
+			var horizontal := lateral-.5
+			var cutoff := .392 + smoothstep(.44,.55,oriented)*.069
+			var edge_width := .022 if halogen else .012
+			var edge := smoothstep(cutoff-edge_width,cutoff+edge_width,vertical)
+			var hot_spot := exp(-18.0*horizontal*horizontal-39.0*pow(vertical-.54,2.0))
+			var spill := exp(-7.3*horizontal*horizontal-14.0*pow(vertical-.64,2.0))
+			var edge_guard := smoothstep(.0,.11,lateral)*(1.0-smoothstep(.88,1.0,lateral))*(1.0-smoothstep(.85,1.0,vertical))
+			var value := clampf(edge*edge_guard*(hot_spot*.72+spill*.34),0.0,1.0)
+			image.set_pixel(x,y,Color(value,value,value,1.0))
+	_cutoff_patterns[style] = ImageTexture.create_from_image(image)
+	return _cutoff_patterns[style]

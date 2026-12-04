@@ -1,4 +1,5 @@
 extends RefCounted
+const RenderQuality = preload("res://render_quality.gd")
 ## Editorial, left-weighted lobby on the 1280 × 720 game-ui canvas.
 ## The right-hand vehicle and rooftop are the real 3D showroom.
 const Progress = preload("res://driver_progress.gd")
@@ -94,6 +95,10 @@ var _mode_buttons: Array[Button] = []
 var _settings_buttons: Array[Button] = []
 var _settings_panels: Array[Control] = []
 var _graphic_presets: Array[Button] = []
+var _auto_render: Button
+var _mobile_render: Button
+var _perf_render: Button
+var _render_mode_label: Label
 var _audio_sliders: Dictionary = {}
 var _audio_displays: Dictionary = {}
 var _start: Button
@@ -387,20 +392,37 @@ func _choose_settings(i: int) -> void:
 func _build_graphics(body: Control) -> void:
 	place(body,ui._label("IMAGE & PERFORMANCE",29,WHITE,true),Rect2(17,14,432,38))
 	place(body,ui._label("Choisis un préréglage ou règle chaque effet.",17,MUTED),Rect2(19,54,440,25))
-	tag(body,"QUALITÉ SUR PC",Rect2(19,93,298,23),CYAN,14)
+	_render_mode_label=tag(body,"PROFIL AU LANCEMENT",Rect2(19,93,432,23),CYAN,14)
 	var presets := ButtonGroup.new()
 	for i in 3:
-		var item:=button(["PERFORMANCE","ÉLEVÉ","ULTRA"][i],game.set_graphics_preset.bind(i),17,46)
+		var item:=button(["PERFORMANCE","PC ÉLEVÉ","PC ULTRA"][i],game.set_graphics_preset.bind(i),17,46)
 		item.toggle_mode=true
 		item.button_group=presets
 		item.name="QuickGraphicsPreset%d" % i
+		item.disabled=RenderQuality.is_mobile_profile()
 		_graphic_presets.append(item)
 		place(body,item,Rect2(18+147*i,124,138,46))
-	_line(body,Rect2(18,191,436,1))
-	place(body,ui._label("Résolution, écran, performances et tactile.",17,MUTED),Rect2(19,212,437,28))
+	_line(body,Rect2(18,190,436,1))
+	_auto_render=button("AUTO",game.set_render_quality_mode.bind(0),16,42)
+	_auto_render.name="QuickRenderAuto"
+	_auto_render.toggle_mode=true
+	_auto_render.disabled=RenderQuality.is_mobile_profile()
+	place(body,_auto_render,Rect2(18,201,97,42))
+	_mobile_render=button("MOBILE OPTIMISÉ",game.set_render_quality_mode.bind(3),16,42)
+	_mobile_render.name="QuickRenderMobile"
+	_mobile_render.toggle_mode=true
+	place(body,_mobile_render,Rect2(124,201,200,42))
+	_perf_render=button("COMPTEUR FPS",_toggle_fps,16,42)
+	_perf_render.name="QuickRenderFPS"
+	_perf_render.toggle_mode=true
+	place(body,_perf_render,Rect2(333,201,121,42))
 	var advanced:=button("OPTIONS GRAPHIQUES   →",ui.graphics_menu.open,19,49)
 	advanced.name="OpenGraphics"
 	place(body,advanced,Rect2(18,253,436,49))
+
+
+func _toggle_fps() -> void:
+	game.set_performance_overlay_enabled(_perf_render.button_pressed)
 
 
 func _build_audio(body: Control) -> void:
@@ -560,8 +582,19 @@ func _refresh_settings() -> void:
 	if _settings_panels.size()<3 or not _settings_panels[0].get_parent().visible:
 		return
 	var state: Dictionary=game.graphics_options
+	var requested: int=game.render_quality_mode
+	var mobile: bool=game.mobile_profile>=0
+	var automatic:=requested==RenderQuality.Mode.AUTO and not mobile
+	var effective: int=RenderQuality.auto_mode() if automatic else requested
+	if mobile:
+		effective=RenderQuality.Mode.MOBILE_OPTIMIZED
+	var shown_mode: String=RenderQuality.MODE_NAMES[effective]
+	_render_mode_label.text=("AUTO   →   "+shown_mode if automatic else "PROFIL ACTIF   /   "+shown_mode).to_upper()
+	_auto_render.set_pressed_no_signal(automatic)
+	_mobile_render.set_pressed_no_signal(mobile)
+	_perf_render.set_pressed_no_signal(game.performance_overlay_enabled)
 	var preset: int=-1
-	if game.mobile_profile<0:
+	if not mobile:
 		preset=int(state.get("high_end",1))
 	if preset!=_last_graphics:
 		_last_graphics=preset

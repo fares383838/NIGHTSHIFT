@@ -62,12 +62,21 @@ var _safety_lens: ShaderMaterial
 var _safety_flash: ShaderMaterial
 var _city_mass_concrete: ShaderMaterial
 var _plain_foundation: Material
+const RoadReflectorBatch = preload("res://miami_road_reflectors.gd")
+const PC_ROAD = preload("res://miami_voyage_pavement_pc.gdshader")
 var _road_surface: ShaderMaterial
+var _road_pc_surface: ShaderMaterial
+var _road_reflectors: RoadReflectorBatch
+var _road_owner: WeakRef
+var _road_pc_active := false
+var _road_hero_tail := Vector4.ZERO
+var _road_traffic_tail := Vector4.ZERO
 var _road_native := false
 var _road_brake := 0.0
 
 func prepare(world) -> void:
 	super.prepare(world)
+	_road_owner = weakref(world)
 	_city_compact = low
 	_mobile_view = int(world._night_profile) >= 0 or bool(world._mobile)
 	route = itinerary
@@ -212,6 +221,7 @@ func prepare(world) -> void:
 		bay_horizon.prepare(tile)
 		east_gardens.prepare(tile)
 	south_beach.prepare(tiles)
+	_apply_road_profile(_mobile_view)
 	cache.clear()
 	last_cell = -100
 
@@ -439,6 +449,8 @@ func _begin_slot(slot: int,index: int) -> void:
 	var safety := 2.0 if mode == B.TUNNEL else (1.0 if mode == B.BRIDGE else 0.0)
 	road.set_instance_shader_parameter("lamp_context", Vector2(phase, safety))
 	road.set_instance_shader_parameter("road_context", Vector2(index*Route.LENGTH,float(mode==B.CITY)))
+	if _road_pc_active:
+		_road_reflectors.fit(slot,road.vertices,extra[0],extra[26],safety)
 	if mode!=B.CITY:
 		road.set_instance_shader_parameter("west_facades",Vector4.ONE*-500.0)
 		road.set_instance_shader_parameter("east_facades",Vector4.ONE*-500.0)
@@ -850,20 +862,62 @@ static func _road_lot_stations(row: Array) -> Vector4:
 	return stations
 
 
+func _active_road_surface() -> ShaderMaterial:
+	return _road_pc_surface if _road_pc_active else _road_surface
+
+
+func _apply_road_profile(mobile: bool) -> void:
+	var owner = _road_owner.get_ref() if _road_owner else null
+	var renderer := RenderingServer.get_current_rendering_method()
+	var desktop := not mobile and not OS.has_feature("mobile") and renderer in ["forward_plus","gl_compatibility"]
+	var wanted := desktop and is_instance_valid(owner) and int(owner._profile_options.get("high_end",0)) > 0
+	if _road_pc_active == wanted:
+		return
+	_road_pc_active = wanted
+	if wanted and not is_instance_valid(_road_pc_surface):
+		_road_pc_surface = ShaderMaterial.new()
+		_road_pc_surface.shader = PC_ROAD
+		_road_pc_surface.set_shader_parameter("surface_albedo",_road_surface.get_shader_parameter("surface_albedo"))
+		_road_pc_surface.set_shader_parameter("surface_nrh",_road_surface.get_shader_parameter("surface_nrh"))
+		_road_reflectors = RoadReflectorBatch.new()
+		_road_reflectors.prepare(tiles)
+	var mat := _active_road_surface()
+	mat.set_shader_parameter("analytic_reflections",.22 if _road_native else 1.0)
+	mat.set_shader_parameter("rear_pose",_road_hero_tail)
+	mat.set_shader_parameter("traffic_pose",_road_traffic_tail)
+	mat.set_shader_parameter("brake_gain",_road_brake)
+	for slot in decks.size():
+		var road: Deck = decks[slot][Deck.Surface.ROAD]
+		road.material_override = mat
+		var prepared := int(tiles[slot].get_meta("index",-2147483648)) != -2147483648
+		var warming := warm_index != -2147483648 and slot == posmod(warm_index,tiles.size())
+		if wanted and (prepared or warming):
+			var start: float = road.get_instance_shader_parameter("entry_extra")
+			var finish: float = road.get_instance_shader_parameter("exit_extra")
+			var safety: Vector2 = road.get_instance_shader_parameter("lamp_context")
+			_road_reflectors.fit(slot,road.vertices,start,finish,safety.y)
+	if not wanted and _road_reflectors:
+		_road_reflectors.hide_all()
+
+
 func set_road_vehicle_reflections(rear_pose: Vector4,traffic_pose: Vector4,brake_gain: float) -> void:
-	if not is_instance_valid(_road_surface): return
-	_road_surface.set_shader_parameter("rear_pose",rear_pose)
-	_road_surface.set_shader_parameter("traffic_pose",traffic_pose)
+	var mat := _active_road_surface()
+	if not is_instance_valid(mat): return
+	_road_hero_tail = rear_pose
+	_road_traffic_tail = traffic_pose
+	mat.set_shader_parameter("rear_pose",rear_pose)
+	mat.set_shader_parameter("traffic_pose",traffic_pose)
 	if not is_equal_approx(brake_gain,_road_brake):
 		_road_brake = brake_gain
-		_road_surface.set_shader_parameter("brake_gain",brake_gain)
+		mat.set_shader_parameter("brake_gain",brake_gain)
 
 
 func set_road_native_reflections(enabled: bool) -> void:
 	if _road_native==enabled: return
 	_road_native = enabled
-	if is_instance_valid(_road_surface):
-		_road_surface.set_shader_parameter("analytic_reflections",.22 if enabled else 1.0)
+	var mat := _active_road_surface()
+	if is_instance_valid(mat):
+		mat.set_shader_parameter("analytic_reflections",.22 if enabled else 1.0)
 		if enabled:
 			set_road_vehicle_reflections(Vector4.ZERO,Vector4.ZERO,0.0)
 
@@ -886,6 +940,7 @@ func set_mobile_material(enabled: bool) -> void:
 		city_catalog.prepare_mobile()
 	if is_instance_valid(_road_surface):
 		_road_surface.set_shader_parameter("lean_surface",enabled and low)
+		_apply_road_profile(enabled)
 	var compact := enabled and low
 	if compact != _city_compact:
 		_city_compact = compact

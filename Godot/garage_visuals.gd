@@ -5,6 +5,13 @@ const PIVOT := Visuals.BODY_PIVOT
 const WINDOWS := {"GOLF_R": ["glass"], "BNR34": ["Material.006"], "S14": ["Material.006"], "930": ["Material.014"],
 	"A45S": ["a45MAT_Glass_048"]}
 const COLORS := [Color.WHITE, Color("#b78a57"), Color("#a5b5ca")]
+const WINDOW_FINISH := preload("res://car_window_finish.gdshader")
+const CLASSIC_RIM_MATERIALS := {
+	"BNR34": ["Material.012"],
+	"S14": ["Material.022"],
+	"930": ["Material.002", "Material.005"],
+}
+
 
 static func apply(rig, info: Dictionary, setup: Dictionary, mobile_profile: int) -> void:
 	if rig == null:
@@ -39,12 +46,118 @@ static func apply(rig, info: Dictionary, setup: Dictionary, mobile_profile: int)
 		var material := glow.material_override as StandardMaterial3D
 		material.albedo_color = Color("#a05bfa80") if setup.neon == 1 else Color("#5ae8fa80")
 		material.albedo_color.a = 0.18 if mobile_profile == 0 else 0.44
-	if int(root.get_meta("rims", -1)) != setup.rims or int(root.get_meta("tint", -1)) != setup.tint:
-		_finishes(rig, info, setup)
+	var pbr := mobile_profile < 0 and not OS.has_feature("mobile") and RenderingServer.get_current_rendering_method() != "mobile"
+	var old_pbr := bool(root.get_meta("pbr_finishes",false))
+	var first := not root.has_meta("pbr_finishes")
+	if first or pbr != old_pbr or int(root.get_meta("rims", -1)) != setup.rims or int(root.get_meta("tint", -1)) != setup.tint:
+		if pbr:
+			if not old_pbr and not first:
+				_legacy_finishes(rig,info,{"rims":0,"tint":0})
+			_nextgen_finishes(rig,info,setup,true)
+		else:
+			if old_pbr:
+				_nextgen_finishes(rig,info,setup,false)
+			_legacy_finishes(rig,info,setup)
+		root.set_meta("pbr_finishes",pbr)
 		root.set_meta("rims", setup.rims)
 		root.set_meta("tint", setup.tint)
 
-static func _finishes(rig, info: Dictionary, setup: Dictionary) -> void:
+static func _nextgen_finishes(rig, info: Dictionary, setup: Dictionary, enabled: bool) -> void:
+	var code: String = info.code
+	var fleet: bool = info.get("fleet",false)
+	var rims: int = clampi(int(setup.rims),0,COLORS.size()-1)
+	var tinted := int(setup.tint) > 0
+	var rim_cache := {}
+	var glazing_cache := {}
+	for wheel in rig._wheels:
+		for part: MeshInstance3D in wheel.spin.find_children("*","MeshInstance3D",true,false):
+			if part.mesh == null or not part.visible:
+				continue
+			for i in part.mesh.get_surface_count():
+				var source := part.mesh.surface_get_material(i) as StandardMaterial3D
+				if source == null or not _is_visible_rim(code,fleet,part,source.resource_name):
+					continue
+				var key := "rim_%d" % i
+				if not part.has_meta(key):
+					part.set_meta(key,[part.get_surface_override_material(i)])
+				if not enabled:
+					part.set_surface_override_material(i,part.get_meta(key)[0])
+					continue
+				if not rim_cache.has(source):
+					var finish := source.duplicate() as StandardMaterial3D
+					# Keep the machined highlights, alloy badges and painted
+					# inserts separate; preserve the real grain/normal maps.
+					if rims > 0:
+						finish.albedo_color = COLORS[rims].lerp(source.albedo_color,.15 if code != "930" else .28)
+						if code == "A45S":
+							finish.albedo_texture = null
+					finish.metallic = maxf(source.metallic,.66 if rims==0 else .84)
+					finish.roughness = clampf(source.roughness*.74,.145,.32)
+					finish.metallic_specular = .47
+					finish.clearcoat_enabled = true
+					finish.clearcoat = .36
+					finish.clearcoat_roughness = .16
+					rim_cache[source] = finish
+				part.set_surface_override_material(i,rim_cache[source])
+
+	for part: MeshInstance3D in rig._body.find_children("*","MeshInstance3D",true,false):
+		if part.mesh == null:
+			continue
+		for i in part.mesh.get_surface_count():
+			var source := part.mesh.surface_get_material(i) as StandardMaterial3D
+			if source == null or source.resource_name not in (["FleetGlazing"] if fleet else WINDOWS.get(code,[])):
+				continue
+			var amg_front_screen := code=="A45S" and "_Base_" in part.name
+			var amg_mask := code=="A45S" and "RearKit" in part.name
+			if code == "A45S" and not amg_front_screen and not amg_mask:
+				continue # FrontKit shares the same resource ID, but is headlamp glass.
+			var key := "window_%d" % i
+			if not part.has_meta(key):
+				part.set_meta(key,[part.get_surface_override_material(i)])
+			if not enabled:
+				part.set_surface_override_material(i,part.get_meta(key)[0])
+				continue
+			if not amg_mask and glazing_cache.has(source):
+				part.set_surface_override_material(i,glazing_cache[source])
+				continue
+			var film := ShaderMaterial.new()
+			film.shader = WINDOW_FINISH
+			film.resource_name = source.resource_name
+			var strength := maxf(source.albedo_color.a,.22)
+			var dye := Color("#121a26")
+			if tinted and not amg_front_screen:
+				strength = maxf(strength,.69)
+				dye = Color("#19243a")
+			else:
+				dye = dye.lerp(source.albedo_color,.29)
+			dye.a = clampf(strength,.20,.958)
+			film.set_shader_parameter("glass_dye",dye)
+			if source.albedo_texture != null:
+				film.set_shader_parameter("has_pane_texture",true)
+				film.set_shader_parameter("pane_texture",source.albedo_texture)
+				film.set_shader_parameter("uv_scale",Vector2(source.uv1_scale.x,source.uv1_scale.y))
+				film.set_shader_parameter("uv_offset",Vector2(source.uv1_offset.x,source.uv1_offset.y))
+			if amg_mask:
+				var from_mesh := Visuals._relative_transform(part,rig._body)
+				from_mesh.origin += PIVOT
+				film.set_shader_parameter("keep_lower_band",true)
+				film.set_shader_parameter("vehicle_from_mesh",Projection(from_mesh))
+			else:
+				glazing_cache[source] = film
+			part.set_surface_override_material(i,film)
+
+
+static func _is_visible_rim(code: String, fleet: bool, part: MeshInstance3D, material_name: String) -> bool:
+	if fleet:
+		return part.name.begins_with("Rim") and "badge" not in material_name.to_lower()
+	if code == "GOLF_R":
+		return part.name == &"GolfMeshWheel" and material_name == "Forged Gloss Black"
+	if code == "A45S":
+		return "mat_tire_hub" in material_name.to_lower()
+	return material_name in CLASSIC_RIM_MATERIALS.get(code,[])
+
+
+static func _legacy_finishes(rig, info: Dictionary, setup: Dictionary) -> void:
 	var code: String = info.code
 	var fleet: bool = info.get("fleet", false)
 	for wheel in rig._wheels:

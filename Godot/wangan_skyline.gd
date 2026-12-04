@@ -43,11 +43,21 @@ func _init(world, anchor: Vector3, facade: Material) -> void:
 	_wedge = _prism(PackedVector2Array(WEDGE))
 	_steel = _world._material(STRUCTURE, 0.38, 0.46)
 	_glazing = _world._material(Color("#344c62"), 0.21, 0.30)
-	_warm = _world._emissive(Color("#ffc2a1"), 2.35)
-	_cool = _world._emissive(Color("#a6cbff"), 2.55)
+	_warm = _accent_material(Color("#ffc2a1"), 2.35)
+	_cool = _accent_material(Color("#a6cbff"), 2.55)
 	var beacon := ShaderMaterial.new()
 	beacon.shader = preload("res://port_warning_beacon.gdshader")
 	_obstruction = beacon
+
+
+func _accent_material(color: Color, energy: float) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://nightshift_scenery_lens.gdshader")
+	material.set_shader_parameter("vertex_tint", false)
+	material.set_shader_parameter("solid_color", color)
+	material.set_shader_parameter("energy_srgb", energy * 0.68)
+	material.set_shader_parameter("energy_linear", energy)
+	return material
 
 
 func add(base: Vector3, size: Vector3, style: int, shade: Color, landmark: bool) -> float:

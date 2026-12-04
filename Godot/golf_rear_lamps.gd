@@ -31,6 +31,7 @@ var _pc_spill := false
 var _indicator := Indicator.OFF
 var _indicator_clock := 0.0
 var _parking := true
+var _running_light_power := 1.0
 var _fog := false
 var _reverse := false
 var _braking := false
@@ -190,6 +191,14 @@ func set_parking(enabled: bool) -> void:
 	_apply_red_lights()
 
 
+func set_running_light_power(power: float) -> void:
+	var clamped := clampf(power, 0.0, 1.0)
+	if is_equal_approx(_running_light_power, clamped):
+		return
+	_running_light_power = clamped
+	_apply_red_lights()
+
+
 func set_brake(pressed: bool) -> void:
 	if _braking == pressed:
 		return
@@ -198,13 +207,15 @@ func set_brake(pressed: bool) -> void:
 
 
 func _apply_red_lights() -> void:
-	var red_energy := BRAKE_ENERGY if _braking else (PARKING_ENERGY if _parking else 0.0)
+	var parking_power := _running_light_power if _parking else 0.0
+	var red_energy := BRAKE_ENERGY if _braking else PARKING_ENERGY * parking_power
 	_energy("running", red_energy)
 	_energy("dual", red_energy)
 	_energy("brake", BRAKE_ENERGY if _braking else 0.0)
 	(_materials.cover as ShaderMaterial).set_shader_parameter("brake_on", _braking)
 	for light in _spill:
-		light.light_energy = 0.135 if _braking else (0.035 if _parking else 0.0)
+		light.visible = _braking or parking_power > 0.001
+		light.light_energy = 0.135 if _braking else 0.035 * parking_power
 	_sync_road_spill()
 
 func set_pc_spill(enabled: bool) -> void:
@@ -212,17 +223,17 @@ func set_pc_spill(enabled: bool) -> void:
 	_sync_road_spill()
 
 func _sync_road_spill() -> void:
+	var parking_power := _running_light_power if _parking else 0.0
 	for light in _road_spill:
+		light.visible = _braking or parking_power > 0.001
 		if _pc_spill:
-			light.visible = _braking or _parking
 			light.light_color = RED
-			light.light_energy = 2.3 if _braking else 0.42
+			light.light_energy = 2.3 if _braking else 0.42 * parking_power
 			light.light_specular = 0.86
 			continue
 		light.light_color = Color("#ff382a")
 		light.light_specular = 0.48
-		light.visible = _braking or _parking
-		light.light_energy = 0.54 if _braking else 0.16
+		light.light_energy = 0.54 if _braking else 0.16 * parking_power
 
 
 func set_fog(enabled: bool) -> void:

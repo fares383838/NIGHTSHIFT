@@ -19,6 +19,7 @@ var capacity := PackedInt32Array()
 var decks := []
 var boards := []
 var fleets := []
+var _flash_nodes: Array[MultiMeshInstance3D] = []
 var buffers := []
 var frame_rows: Array[Transform3D] = []
 var extra := PackedFloat32Array()
@@ -32,6 +33,8 @@ var foundation_slots: Array[MultiMesh] = []
 var foundation_buffers: Array[PackedFloat32Array] = []
 var palm_slots := []
 var signs := ["DOWNTOWN", "SOUTH BEACH", "I-95 NORTH", "AIRPORT"]
+var _safety_lens: ShaderMaterial
+var _safety_flash: ShaderMaterial
 
 func prepare(world) -> void:
 	super.prepare(world)
@@ -45,10 +48,17 @@ func prepare(world) -> void:
 	var beacon := BoxMesh.new()
 	beacon.size = Vector3.ONE
 	var pulse := ShaderMaterial.new()
-	var shader := Shader.new()
-	shader.code = "shader_type spatial; void fragment(){ALBEDO=COLOR.rgb*.45; EMISSION=COLOR.rgb*(.40+1.3*smoothstep(.70,.93,sin(TIME*3.4))); ROUGHNESS=.65;}"
-	pulse.shader = shader
+	pulse.shader = preload("res://nightshift_scenery_lens.gdshader")
+	pulse.set_shader_parameter("pulse", true)
+	pulse.set_shader_parameter("albedo_scale", 0.45)
+	pulse.set_shader_parameter("energy_srgb", 1.17)
+	pulse.set_shader_parameter("energy_linear", 1.70)
+	pulse.set_shader_parameter("surface_roughness", 0.65)
 	beacon.material = pulse
+	_safety_lens = (shapes[2] as BoxMesh).material.duplicate() as ShaderMaterial
+	_safety_lens.set_shader_parameter("safety_floor", 0.68)
+	_safety_flash = pulse.duplicate() as ShaderMaterial
+	_safety_flash.set_shader_parameter("safety_floor", 0.76)
 	assert(shapes.size() == HULL)
 	shapes.append(boat)
 	shapes.append(beacon)
@@ -93,6 +103,8 @@ func prepare(world) -> void:
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.use_colors = true
 			mm.mesh = shapes[i]
+			if i == FLASH:
+				_flash_nodes.append(node)
 			mm.instance_count = capacity[i]
 			mm.visible_instance_count = 0
 			node.multimesh = mm
@@ -354,6 +366,16 @@ func _begin_slot(slot: int,index: int) -> void:
 	var road: Deck = decks[slot][0]
 	road.set_instance_shader_parameter("entry_extra",extra[0])
 	road.set_instance_shader_parameter("exit_extra",extra[26])
+	# The baked pool phase is the exact kit phase. Only a slot changing
+	# chapter/variant touches its material; dawn updates just the global.
+	var phase := -1.0 if mode == B.COAST else 5.0 + 10.0 * posmod(itinerary.variant(index) + 1, 5)
+	var safety := 2.0 if mode == B.TUNNEL else (1.0 if mode == B.BRIDGE else 0.0)
+	road.set_instance_shader_parameter("lamp_context", Vector2(phase, safety))
+	var lenses := tile.get_child(3) as MultiMeshInstance3D
+	lenses.material_override = _safety_lens if safety > 0.0 else null
+	# FLASH shares one mesh for ordinary outdoor safety markers and cranes;
+	# preserve the bridge edge beacon pulses independently of the clock.
+	_flash_nodes[slot].material_override = _safety_flash if mode == B.BRIDGE else null
 
 func _fill_group(slot: int,mode: int,kit: Array,g: int,start: int,stop: int) -> void:
 	var group: MultiMesh = fleets[slot][g]

@@ -8,10 +8,14 @@ const SIDES := 24
 var _profiles: Dictionary = {}
 var _mobile_masts := {}
 var _housing: StandardMaterial3D
+var _bridge_lens: ShaderMaterial
 
 
 func build(road: WanganWorld) -> void:
 	_housing = road._material(Color("#70767c"), 0.34, 0.65)
+	_bridge_lens = road._lamp_glass.duplicate() as ShaderMaterial
+	_bridge_lens.set_shader_parameter("safety_floor", 0.68)
+	_bridge_lens.set_meta("nightshift_safety_lens", true)
 	var station := 22.0
 	while station < road.route_length:
 		var on_bridge := station >= road.bridge_start and station <= road.bridge_end
@@ -113,11 +117,13 @@ func _tube(height: float, branch: bool) -> ArrayMesh:
 func _head(road: WanganWorld, center: Vector3, axes: Basis, station: float, lane_center: float) -> void:
 	road._box("Corps en fonte d’aluminium", center, Vector3(0.95, 0.16, 0.40), _housing, axes)
 	road._box("Joint du diffuseur", center - Vector3.UP * 0.083, Vector3(0.87, 0.055, 0.35), road._rubber, axes)
-	road._box("Réfracteur à prismes", center - Vector3.UP * 0.119, Vector3(0.78, 0.053, 0.31), road._lamp_glass, axes)
+	var safety := station >= road.bridge_start and station <= road.bridge_end
+	var optic := _bridge_lens if safety else road._lamp_glass
+	road._box("Réfracteur à prismes", center - Vector3.UP * 0.119, Vector3(0.78, 0.053, 0.31), optic, axes)
 	for fin in range(7):
 		road._box("Ailette du dissipateur", center + axes * Vector3(-0.35 + 0.10 * fin, 0.102, 0.0),
 				Vector3(0.029, 0.054, 0.31), _housing, axes)
-	road.harbour_halo(center - Vector3.UP * 0.15, 1.40, Color("#ffbf7e"))
+	road.harbour_halo(center - Vector3.UP * 0.15, 1.40, Color("#ffbf7e"), safety)
 	if road._mobile:
 		return
 	var light := SpotLight3D.new()
@@ -138,5 +144,8 @@ func _head(road: WanganWorld, center: Vector3, axes: Basis, station: float, lane
 	light.shadow_bias = 0.045
 	light.shadow_normal_bias = 0.42
 	light.set_meta("station", station)
+	if not safety:
+		light.set_meta("nightshift_open_air_lamp", true)
+		light.set_meta("nightshift_nominal_energy", light.light_energy)
 	road.add_child(light)
 	road._street_lights.append(light)

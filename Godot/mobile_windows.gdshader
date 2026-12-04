@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://nightshift_scene_lighting.gdshaderinc"
 render_mode diffuse_lambert, specular_disabled;
 varying vec3 pos;
 varying vec3 face;
@@ -18,5 +19,5 @@ void fragment(){
 	vec3 tint=mix(vec3(0.63,0.75,0.91),vec3(1.0,0.63,0.32),step(0.76,seed));
 	ALBEDO=vec3(0.058,0.072,0.095);
 	ROUGHNESS=0.53;
-	EMISSION=tint*field*(0.34+0.96*seed);
+	EMISSION=tint*field*(0.34+0.96*seed)*decorative_lighting();
 }

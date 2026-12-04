@@ -11,6 +11,11 @@ const BRAKE_MATERIALS := {
 	"930": "Material.006",
 	"A45S": "red_glass",
 }
+const CLASSIC_HEAD_LENSES := {
+	"BNR34": "Material.008",
+	"S14": "Material.009",
+	"930": "Material.010",
+}
 const TAIL_GLOW := 0.52
 const BRAKE_GLOW := 3.85
 const GolfMeshWheel = preload("res://golf_garage_wheel.gd")
@@ -39,12 +44,15 @@ var _wheels: Array[Wheel] = []
 var _lenses: Array[StandardMaterial3D] = []
 var _golf_rear_lamps: GolfRearLamps
 var _amg_front_optics: Array[StandardMaterial3D] = []
+var _reverse_optics: Array[StandardMaterial3D] = []
 var _instant_brakes := false
 var _body: Node3D
 var _steering := 0.0
 var _roll := 0.0
 var _pitch := 0.0
 var _brake_glow := TAIL_GLOW
+var _running_light_power := 1.0
+var _reversing := false
 var _rear_emission_gain := 1.0
 var _last_speed := -1.0
 var _motion := Vector3.ZERO
@@ -98,9 +106,34 @@ func _init(model: Node3D, car_info: Dictionary) -> void:
 		if car_code == "C63":
 			_rear_emission_gain = 1.7
 		_install_fleet_optics(model, car_info.get("halogen", false), car_code == "C63")
+	elif CLASSIC_HEAD_LENSES.has(car_code):
+		_install_classic_optics(model, car_code)
 	_setup_lenses(model, str(BRAKE_MATERIALS.get(car_code, "")))
 	if _golf_rear_lamps:
 		_set_glow(0.0)
+
+
+func front_optics() -> Array[StandardMaterial3D]:
+	return _amg_front_optics
+
+
+func set_running_light_power(power: float) -> void:
+	var clamped := clampf(power, 0.0, 1.0)
+	if is_equal_approx(_running_light_power, clamped):
+		return
+	_running_light_power = clamped
+	if _golf_rear_lamps:
+		_golf_rear_lamps.set_running_light_power(clamped)
+	else:
+		_apply_glow()
+
+
+func set_reverse_optics(active: bool) -> void:
+	if active == _reversing:
+		return
+	_reversing = active
+	for material in _reverse_optics:
+		material.emission_energy_multiplier = 3.2 if active else 0.0
 
 
 func update(delta: float, speed: float, steer: float, brake: bool) -> void:
@@ -129,6 +162,7 @@ func update(delta: float, speed: float, steer: float, brake: bool) -> void:
 		var glow := lerpf(_brake_glow, BRAKE_GLOW if brake else TAIL_GLOW, 1.0 - exp(-25.0 * delta))
 		if absf(glow - _brake_glow) > 0.001:
 			_set_glow(glow)
+	set_reverse_optics(speed < -0.02)
 
 
 func reset_motion() -> void:
@@ -156,6 +190,7 @@ func reset_motion() -> void:
 	_set_glow(0.0 if _golf_rear_lamps else TAIL_GLOW)
 	if _golf_rear_lamps:
 		_golf_rear_lamps.reset()
+	set_reverse_optics(false)
 
 
 func update_from_physics(delta: float, physics, road_heights: PackedFloat32Array = PackedFloat32Array(), impact: float = 0.0,
@@ -204,6 +239,7 @@ func update_from_physics(delta: float, physics, road_heights: PackedFloat32Array
 		var glow := lerpf(_brake_glow, target_glow, 1.0 - exp(-25.0 * delta))
 		if absf(glow - _brake_glow) > 0.001:
 			_set_glow(glow)
+	set_reverse_optics(physics.reverse_engaged)
 
 
 func _spring_motion(delta: float, target: Vector3, heave_target: float) -> void:
@@ -297,6 +333,73 @@ func _install_amg_optics(model: Node3D) -> void:
 		lens.emission_energy_multiplier = 2.1
 		part.set_surface_override_material(0, lens)
 		_amg_front_optics.append(lens)
+
+
+func _install_classic_optics(model: Node3D, code: String) -> void:
+	var target: String = CLASSIC_HEAD_LENSES[code]
+	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		if not part.mesh:
+			continue
+		for surface in part.mesh.get_surface_count():
+			var source := part.get_active_material(surface) as StandardMaterial3D
+			if not source or source.resource_name != target:
+				continue
+			var lens := source.duplicate() as StandardMaterial3D
+			lens.emission_enabled = true
+			lens.emission = Color("#ffdfbc") if code == "930" else Color("#e3ebff")
+			lens.emission_energy_multiplier = 1.55 if code == "930" else (1.0 if code == "S14" else 1.4)
+			if code == "S14" and part.mesh.get_surface_count() == 1:
+				# The original white optical surface shares both ends of the
+				# car. Split indices so reverse never brightens the headlights.
+				if not _split_silvia_optics(part, model, source, lens):
+					continue
+			else:
+				part.set_surface_override_material(surface, lens)
+			_amg_front_optics.append(lens)
+		if code == "930" and part.mesh.get_surface_count() == 1:
+			var source := part.get_active_material(0) as StandardMaterial3D
+			if source and source.resource_name == "Material.012":
+				var lens := source.duplicate() as StandardMaterial3D
+				lens.emission_enabled = true
+				lens.emission = Color("#f1e8dc")
+				lens.emission_energy_multiplier = 0.0
+				part.set_surface_override_material(0, lens)
+				_reverse_optics.append(lens)
+
+
+func _split_silvia_optics(part: MeshInstance3D, model: Node3D, source: StandardMaterial3D, lens: StandardMaterial3D) -> bool:
+	var transform := _relative_transform(part, model)
+	var arrays := part.mesh.surface_get_arrays(0)
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var original: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var indexed := not original.is_empty()
+	var front := PackedInt32Array()
+	var rear := PackedInt32Array()
+	for i in range(0, original.size() if indexed else vertices.size(), 3):
+		var first := original[i] if indexed else i
+		var second := original[i + 1] if indexed else i + 1
+		var third := original[i + 2] if indexed else i + 2
+		var center := transform * ((vertices[first] + vertices[second] + vertices[third]) / 3.0)
+		if center.z > 0.0:
+			front.append_array(PackedInt32Array([first, second, third]))
+		else:
+			rear.append_array(PackedInt32Array([first, second, third]))
+	if front.is_empty() or rear.is_empty():
+		return false
+	var separate := ArrayMesh.new()
+	separate.resource_name = "Silvia front and reversing lens faces"
+	arrays[Mesh.ARRAY_INDEX] = front
+	separate.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	separate.surface_set_material(0, lens)
+	var reverse := source.duplicate() as StandardMaterial3D
+	reverse.emission_enabled = true
+	reverse.emission_energy_multiplier = 0.0
+	arrays[Mesh.ARRAY_INDEX] = rear
+	separate.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	separate.surface_set_material(1, reverse)
+	part.mesh = separate
+	_reverse_optics.append(reverse)
+	return true
 
 
 func _install_fleet_optics(model: Node3D, halogen: bool, c205: bool) -> void:
@@ -533,5 +636,18 @@ func _set_golf_brake(pressed: bool) -> void:
 
 func _set_glow(level: float) -> void:
 	_brake_glow = level
+	_apply_glow()
+
+
+func _apply_glow() -> void:
+	var level := _brake_glow
+	if not _golf_rear_lamps:
+		# Legacy filament easing remains in nominal units. At zero headlight
+		# power its brake blend still reaches full energy independently.
+		if level <= TAIL_GLOW:
+			level *= _running_light_power
+		else:
+			var brake_fraction := inverse_lerp(TAIL_GLOW, BRAKE_GLOW, level)
+			level = lerpf(TAIL_GLOW * _running_light_power, BRAKE_GLOW, brake_fraction)
 	for lens in _lenses:
 		lens.emission_energy_multiplier = level * _rear_emission_gain

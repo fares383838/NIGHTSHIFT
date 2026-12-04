@@ -4,6 +4,7 @@ const FLASH_EMISSION := 12.0
 
 var enabled := false
 var _running_lights := true
+var _running_light_power := 1.0
 var _optics: Array[StandardMaterial3D] = []
 var _normal_emission := PackedFloat32Array()
 var _flash_emission := FLASH_EMISSION
@@ -34,9 +35,21 @@ func set_running_lights(active: bool) -> void:
 	if active == _running_lights:
 		return
 	_running_lights = active
-	if not enabled:
-		for index in _optics.size():
-			_optics[index].emission_energy_multiplier = _normal_emission[index] if active else 0.0
+	_apply_optics()
+
+
+func set_running_light_power(power: float) -> void:
+	var clamped := clampf(power, 0.0, 1.0)
+	if is_equal_approx(_running_light_power, clamped):
+		return
+	_running_light_power = clamped
+	_apply_optics()
+
+
+func _apply_optics() -> void:
+	var power := _running_light_power if _running_lights else 0.0
+	for index in _optics.size():
+		_optics[index].emission_energy_multiplier = _flash_emission if enabled else _normal_emission[index] * power
 
 
 func set_enabled(active: bool) -> void:
@@ -44,5 +57,4 @@ func set_enabled(active: bool) -> void:
 		return
 	enabled = active
 	visible = active
-	for index in range(_optics.size()):
-		_optics[index].emission_energy_multiplier = _flash_emission if active else (_normal_emission[index] if _running_lights else 0.0)
+	_apply_optics()

@@ -29,6 +29,8 @@ var _snapshots: Array[Snapshot] = []
 var _rig: Visuals
 var _signals: SignalMeshes
 var _high_beams: HighBeamRig
+var _low_beams: LowBeamRig
+var _model: Node3D
 var _light_bits := Session.PARKING
 var _indicator := Lamps.Indicator.OFF
 var _exhaust := preload("res://arcade_feel.gd").new()
@@ -38,6 +40,7 @@ var _signal_clock := 0.0
 func build(scene: PackedScene, info: Dictionary, signal_lenses: PackedStringArray) -> void:
 	hide()
 	var model := scene.instantiate() as Node3D
+	_model = model
 	add_child(model)
 	_rig = Visuals.new(model, info)
 	Paint.apply(model, str(info["paint"]), Color("#183f93") if info["code"] == "BNR34" else null)
@@ -52,18 +55,27 @@ func build(scene: PackedScene, info: Dictionary, signal_lenses: PackedStringArra
 	if info["code"] == "GOLF_R":
 		front_optics = FrontLamps.install(model)
 		FrontLamps.bind_player_signals(model, _signals)
-	elif info.code == "A45S" or info.get("fleet", false):
-		front_optics = _rig._amg_front_optics
+	else:
+		front_optics = _rig.front_optics()
 	var width := float(info["width"])
 	var length := float(info["length"])
 	_high_beams = HighBeamRig.new()
 	_rig._body.add_child(_high_beams)
 	_high_beams.position = -Visuals.BODY_PIVOT
 	_high_beams.build(width, length, front_optics, info.get("halogen", false))
-	var low_beams := LowBeamRig.new()
-	_rig._body.add_child(low_beams)
-	low_beams.position = -Visuals.BODY_PIVOT
-	low_beams.build(width, length, info.get("halogen", false))
+	_low_beams = LowBeamRig.new()
+	_rig._body.add_child(_low_beams)
+	_low_beams.position = -Visuals.BODY_PIVOT
+	_low_beams.build(width, length, info.get("halogen", false))
+
+
+func set_day_light_power(power: float) -> void:
+	if not _rig:
+		return
+	_low_beams.set_running_light_power(power)
+	_high_beams.set_running_light_power(power)
+	FrontLamps.set_dipped_optics_power(_model,power)
+	_rig.set_running_light_power(power)
 
 
 func receive_snapshot(pose: Transform3D, speed: float, steering: float) -> void:

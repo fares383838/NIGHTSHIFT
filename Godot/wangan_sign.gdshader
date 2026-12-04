@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://nightshift_scene_lighting.gdshaderinc"
 render_mode cull_disabled;
 
 uniform sampler2D sign_atlas : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
@@ -16,6 +17,7 @@ void fragment() {
 	ALBEDO = tinted * (0.88 + surface_grain);
 	ROUGHNESS = mix(0.65, 0.31, ink);
 	SPECULAR = mix(0.38, 0.57, ink);
-	EMISSION = tinted * (0.12 + 0.27 * facing + powered * 0.42);
-	EMISSION += tinted * ink * mix(0.52 * facing, 2.65 + 0.34 * facing, powered);
+	// Keep the full reflective painted plate in daytime, not its backlight.
+	EMISSION = tinted * (0.12 + 0.27 * facing + powered * 0.42) * decorative_lighting();
+	EMISSION += tinted * ink * mix(0.52 * facing, 2.65 + 0.34 * facing, powered) * decorative_lighting();
 }

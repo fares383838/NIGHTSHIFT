@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://nightshift_scene_lighting.gdshaderinc"
 render_mode cull_disabled;
 uniform sampler2D sheet_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool roof_mode = false;
@@ -42,7 +43,7 @@ void fragment() {
 	ROUGHNESS = mix((roof_mode ? 0.72 : 0.81) - damp * 0.25, 0.24, glazing);
 	vec2 room = floor(panel / vec2(3.2, 4.4));
 	float lit = step(0.52, fract(sin(dot(room, vec2(127.1, 41.3))) * 4358.54));
-	EMISSION = vec3(0.71, 0.51, 0.29) * glazing * lit * 0.55;
+	EMISSION = vec3(0.71, 0.51, 0.29) * glazing * lit * 0.55 * decorative_lighting();
 	METALLIC = roof_mode ? 0.22 : 0.12;
 	SPECULAR = 0.40;
 }

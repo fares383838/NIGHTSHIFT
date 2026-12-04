@@ -3,11 +3,18 @@ extends Node3D
 const Visuals = preload("res://vehicle_visuals.gd")
 const TAIL_ENERGY := 0.82
 const STOP_ENERGY := 3.4
+const FRONT_ENERGY := 1.65
+const FLASH_ENERGY := 6.50
 var brake_material: StandardMaterial3D
 var brake_materials: Array[StandardMaterial3D] = []
+var _front_materials: Array[StandardMaterial3D] = []
 var indicators: Array[MeshInstance3D] = []
 var front_indicators: Array[MeshInstance3D] = []
+var _road_light: SpotLight3D
 var _stop_spill: OmniLight3D
+var _running_light_power := 1.0
+var _flash_active := false
+var _braking := false
 
 func build(vehicle: Node3D, info: Dictionary, player_lenses := PackedStringArray()) -> void:
 	if info.get("fleet", false):
@@ -54,10 +61,11 @@ func build(vehicle: Node3D, info: Dictionary, player_lenses := PackedStringArray
 					var material := source.duplicate() as StandardMaterial3D
 					material.emission_enabled = true
 					material.emission = Color("#e13e29") if rear else Color("#ecdfc1")
-					material.emission_energy_multiplier = TAIL_ENERGY if rear else 1.65
 					converted[key] = material
 					if rear:
 						brake_materials.append(material)
+					else:
+						_front_materials.append(material)
 				part.set_surface_override_material(surface, converted[key])
 			var transform: Transform3D = Visuals._relative_transform(part, vehicle)
 			var vertices: PackedVector3Array = part.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
@@ -105,6 +113,8 @@ func build(vehicle: Node3D, info: Dictionary, player_lenses := PackedStringArray
 			front_indicators.append(lamp)
 	if not player_signals and RenderingServer.get_current_rendering_method() == "forward_plus":
 		_install_road_lights(bounds, found)
+	_apply_front_lights()
+	_apply_tail_lights()
 
 
 func _amg_strip(lens: AABB, faces: PackedVector3Array, rear: bool) -> ArrayMesh:
@@ -158,6 +168,7 @@ func _install_road_lights(bounds: Array[AABB], found: Array) -> void:
 		low.distance_fade_begin = 95.0
 		low.distance_fade_length = 32.0
 		add_child(low)
+		_road_light = low
 	if found[0] and found[1]:
 		_stop_spill = OmniLight3D.new()
 		_stop_spill.name = "Reflet des feux stop"
@@ -171,17 +182,45 @@ func _install_road_lights(bounds: Array[AABB], found: Array) -> void:
 		add_child(_stop_spill)
 
 func set_flash(active: bool) -> void:
-	var light := get_node_or_null("Faisceau trafic") as SpotLight3D
-	if light:
-		light.light_energy = 13.0 if active else 2.2
-		light.spot_range = 100.0 if active else 36.0
+	if active == _flash_active:
+		return
+	_flash_active = active
+	_apply_front_lights()
+
+
+func set_running_light_power(power: float) -> void:
+	var clamped := clampf(power, 0.0, 1.0)
+	if is_equal_approx(_running_light_power, clamped):
+		return
+	_running_light_power = clamped
+	_apply_front_lights()
+	_apply_tail_lights()
+
+
+func _apply_front_lights() -> void:
+	var energy := FLASH_ENERGY if _flash_active else FRONT_ENERGY * _running_light_power
+	for material in _front_materials:
+		material.emission_energy_multiplier = energy
+	if is_instance_valid(_road_light):
+		# No new light nodes: the existing PC pool stays hidden by day and
+		# its distance fade still limits the number of active spots at night.
+		_road_light.visible = _flash_active or _running_light_power > 0.001
+		_road_light.light_energy = 13.0 if _flash_active else 2.2 * _running_light_power
+		_road_light.spot_range = 100.0 if _flash_active else 36.0
+
+
+func _apply_tail_lights() -> void:
+	var energy := STOP_ENERGY if _braking else TAIL_ENERGY * _running_light_power
+	for material in brake_materials:
+		material.emission_energy_multiplier = energy
+	if is_instance_valid(_stop_spill):
+		_stop_spill.visible = _braking
 
 
 func animate(clock: float, braking: bool, direction: float) -> void:
-	for material in brake_materials:
-		material.emission_energy_multiplier = STOP_ENERGY if braking else TAIL_ENERGY
-	if is_instance_valid(_stop_spill):
-		_stop_spill.visible = braking
+	if _braking != braking:
+		_braking = braking
+		_apply_tail_lights()
 	var blink := not is_zero_approx(direction) and fposmod(clock, 0.72) < 0.36
 	set_signals(blink and direction < 0.0, blink and direction > 0.0)
 

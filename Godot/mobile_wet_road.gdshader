@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://nightshift_scene_lighting.gdshaderinc"
 render_mode diffuse_lambert, specular_schlick_ggx;
 // UVs from both road builders are 0.32 units per metre.
 uniform sampler2D aggregate : repeat_enable, filter_linear_mipmap_anisotropic;
@@ -7,6 +8,9 @@ uniform bool lane_markings = false;
 uniform bool endless = false;
 uniform vec4 galleries;
 uniform float sheen = 0.65;
+// Wangan Endless uses tile-local road coordinates. The fixed course has
+// explicit global covered-gallery ranges and does not use this parameter.
+instance uniform float baked_safe_pools = 0.0;
 uniform vec4 rear_pose; // world XZ, unit forward XZ
 uniform vec4 traffic_pose;
 uniform float brake_gain = 1.0;
@@ -53,11 +57,14 @@ void fragment() {
 		base = mix(base,mix(vec3(0.56),vec3(0.64,0.36,0.065),yellow*separator),paint*(0.73+0.2*grain));
 	}
 	float sodium = endless ? lamp_pool(road,52.0,13.0,-4.5)+lamp_pool(road,52.0,39.0,18.0) : lamp_pool(road,76.0,22.0,-3.7);
-	float tunnel = float(!endless && ((road.y>galleries.x && road.y<galleries.y)||(road.y>galleries.z && road.y<galleries.w)));
-	if (tunnel > 0.5) {
+	float fixed_tunnel = float(!endless && ((road.y>galleries.x && road.y<galleries.y)||(road.y>galleries.z && road.y<galleries.w)));
+	float tunnel = max(fixed_tunnel, step(1.5, baked_safe_pools));
+	if (fixed_tunnel > 0.5) {
 		float start = road.y<galleries.y ? galleries.x : galleries.z;
 		sodium = lamp_pool(road,27.0,start+6.0,-2.8)+lamp_pool(road,27.0,start+19.5,2.8);
 	}
+	// Keep covered safety pools, but do not bake visible orange daylight spots.
+	sodium *= max(decorative_lighting(), max(tunnel, step(0.5, baked_safe_pools) * 0.68));
 	float film = wet*(0.18+1.45*flecks)*(0.45+facing*facing);
 	vec3 warm = mix(vec3(1.0,0.39,0.11),vec3(0.80,0.83,1.0),tunnel);
 	ALBEDO = base;

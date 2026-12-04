@@ -12,6 +12,7 @@ signal remote_left(id: int)
 signal contest_cancelled
 signal remote_snapshot(pose: Transform3D, speed: float, steering: float, id: int)
 signal remote_lights_changed(light_bits: int, indicator: int, id: int)
+signal day_clock_received(authority_elapsed: float)
 
 const PORT := 7777
 const BRAKE := 1 << 0
@@ -22,10 +23,13 @@ const PARKING := 1 << 4
 
 const FLAME := 1 << 5
 const _LIGHT_MASK := FLAME | BRAKE | HIGH_BEAMS | REVERSE | FOG | PARKING
-const PROTOCOL := 8
+const PROTOCOL := 9
 const CAPACITY := 4
 const _SERVER_ID := 1
 const _SEND_INTERVAL := 0.05
+const _DAY_CLOCK_INTERVAL := 0.85
+const _DAY_CLOCK_CEILING := 60.0 * 60.0 * 24.0 * 30.0
+const _DAY_STARTUP_COMPENSATION_MAX := 3.0
 const _TIMEOUT_MS := 15000
 
 var car_count := 4
@@ -35,6 +39,9 @@ var miami := false
 var endless := false
 var shared_traffic := false
 var route_seed := 0
+var day_clock_elapsed := -1.0
+var _day_clock_sent := -INF
+var _day_clock_last_raw := -1.0
 var station := 8.0
 var spawn_station := 8.0
 var _expected_room := ""
@@ -178,7 +185,7 @@ func start_drive() -> Error:
 	ranked = population() == 2 and not endless
 	_opponent = int(remote_models.keys()[0]) if ranked else 0
 	for id: int in remote_models:
-		_receive_start.rpc_id(id, 8.0, ranked)
+		_receive_start.rpc_id(id, 8.0, ranked, 0.0)
 	_begin_drive()
 	return OK
 
@@ -197,6 +204,39 @@ func publish(delta: float, pose: Transform3D, speed: float, steering: float,
 		_send_pose(_SERVER_ID, pose.origin, rotation, speed, steering)
 	else:
 		_receive_snapshot.rpc_id(_SERVER_ID, pose.origin, rotation, speed, steering)
+
+
+## The running host supplies the elapsed game clock every frame. Cache
+## it even with no guests so late joins receive its current phase immediately.
+func publish_day_clock(value: float) -> void:
+	if not _hosting or not _driving or not is_finite(value):
+		return
+	if value<0.0 or value>_DAY_CLOCK_CEILING or value<day_clock_elapsed:
+		return
+	day_clock_elapsed=value
+	if value<_day_clock_sent+_DAY_CLOCK_INTERVAL:
+		return
+	_day_clock_sent=value
+	for id: int in remote_models:
+		_receive_day_clock.rpc_id(id,value)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _receive_day_clock(value: float) -> void:
+	if _hosting or not _driving or not _ready_to_drive or not _is_partner():
+		return
+	_accept_day_clock(value)
+
+
+func _accept_day_clock(value: float, startup_seconds := 0.0) -> void:
+	if not is_finite(value) or value<0.0 or value>_DAY_CLOCK_CEILING or value<=_day_clock_last_raw:
+		return
+	_day_clock_last_raw=value
+	# ENet's RTT estimate approximates one-way transit; cap it so a lag
+	# spike never moves the sky abruptly. Monotonic slew is presentation-side.
+	var transit := clampf(float(ping_ms())*.0005,0.0,.22)
+	day_clock_elapsed=minf(value+transit+startup_seconds,_DAY_CLOCK_CEILING)
+	day_clock_received.emit(day_clock_elapsed)
 
 
 func publish_lights(light_bits: int, indicator: int) -> void:
@@ -313,6 +353,9 @@ func _clear_session() -> void:
 	endless = false
 	shared_traffic = false
 	route_seed = 0
+	day_clock_elapsed = -1.0
+	_day_clock_sent = -INF
+	_day_clock_last_raw = -1.0
 	station = 8.0
 	spawn_station = 8.0
 	_expected_room = ""
@@ -348,6 +391,9 @@ func _begin_drive() -> void:
 	_rematch_local = false
 	_rematch_remote = false
 	_driving = true
+	day_clock_elapsed = 0.0 if _hosting else -1.0
+	_day_clock_sent = -INF
+	_day_clock_last_raw = -1.0
 	_send_elapsed = _SEND_INTERVAL
 	status_changed.emit("Session de conduite en cours.")
 	drive_started.emit()
@@ -392,7 +438,7 @@ func _receive_intro(protocol: int, car_index: int, code: String, expected: Strin
 	_add_member(id, car_index)
 	session_ready.emit(true)
 	if _driving:
-		_receive_start.rpc_id(id, station, false)
+		_receive_start.rpc_id(id, station, false, maxf(day_clock_elapsed,0.0))
 	for source: int in _light_states:
 		var state: Vector2i = _light_states[source]
 		_relay_lights.rpc_id(id, source, state.x, state.y)
@@ -428,12 +474,19 @@ func _receive_accept(car_index: int, infinite: bool, seed: int, florida: bool, t
 
 
 @rpc("authority", "call_remote", "reliable")
-func _receive_start(at: float, contest: bool) -> void:
+func _receive_start(at: float, contest: bool, day_elapsed: float) -> void:
 	if _is_partner() and _ready_to_drive and not _driving and is_finite(at) and at >= 0.0:
 		ranked = contest and not endless
 		_opponent = _SERVER_ID if ranked else 0
 		spawn_station = maxf(0.0, at - 12.0) if at > 8.0 else 8.0
+		var starting_us := Time.get_ticks_usec()
 		_begin_drive()
+		# drive_started is synchronous: by now the guest has built its world
+		# and reset to the shared route seed. A running host kept ticking
+		# during that work. Do not offset the shared fresh start (elapsed 0).
+		var loading := clampf(float(Time.get_ticks_usec()-starting_us)*.000001,
+			0.0,_DAY_STARTUP_COMPENSATION_MAX) if day_elapsed>0.0 else 0.0
+		_accept_day_clock(day_elapsed,loading)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -556,3 +609,4 @@ func _restart_round() -> void:
 		station = 8.0
 		spawn_station = 8.0
 		_begin_drive()
+		_accept_day_clock(0.0)

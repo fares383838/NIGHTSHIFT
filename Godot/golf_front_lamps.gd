@@ -41,7 +41,7 @@ static func install(model: Node3D) -> Array[StandardMaterial3D]:
 	# These ShaderMaterials are unique to this car; drive the actual light guides
 	# as well as the road spots, not the lens meshes or reflective housings.
 	model.set_meta(&"golf_drl_materials", [guide, dipped])
-	model.set_meta(&"golf_drl_on", true)
+	model.set_meta(&"golf_drl_power", 1.0)
 	var indicator := _optic(Color("#ff9826"), 8.0)
 	var inactive_indicator := _optic(Color("#c68b45"), 0.0)
 	for side: float in [1.0, -1.0]:
@@ -74,12 +74,17 @@ static func install(model: Node3D) -> Array[StandardMaterial3D]:
 
 
 static func set_dipped_optics(model: Node3D, enabled: bool) -> void:
-	if not model.has_meta(&"golf_drl_materials") or bool(model.get_meta(&"golf_drl_on")) == enabled:
+	set_dipped_optics_power(model, 1.0 if enabled else 0.0)
+
+
+static func set_dipped_optics_power(model: Node3D, power: float) -> void:
+	var clamped := clampf(power, 0.0, 1.0)
+	if not is_instance_valid(model) or not model.has_meta(&"golf_drl_materials") or is_equal_approx(float(model.get_meta(&"golf_drl_power")), clamped):
 		return
 	var lenses: Array = model.get_meta(&"golf_drl_materials")
-	(lenses[0] as ShaderMaterial).set_shader_parameter("energy", 3.7 if enabled else 0.0)
-	(lenses[1] as ShaderMaterial).set_shader_parameter("energy", 2.7 if enabled else 0.0)
-	model.set_meta(&"golf_drl_on", enabled)
+	(lenses[0] as ShaderMaterial).set_shader_parameter("energy", 3.7 * clamped)
+	(lenses[1] as ShaderMaterial).set_shader_parameter("energy", 2.7 * clamped)
+	model.set_meta(&"golf_drl_power", clamped)
 
 
 static func bind_player_signals(model: Node3D, player_signals) -> void:

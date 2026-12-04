@@ -58,9 +58,7 @@ func prepare(world) -> void:
 	var neon := BoxMesh.new()
 	neon.size = Vector3.ONE
 	var lit := ShaderMaterial.new()
-	var shader := Shader.new()
-	shader.code = "shader_type spatial; void fragment(){ ALBEDO=COLOR.rgb*.55; EMISSION=COLOR.rgb*2.25; ROUGHNESS=.50; SPECULAR=.20; }"
-	lit.shader = shader
+	lit.shader = preload("res://nightshift_scenery_lens.gdshader")
 	neon.material = lit
 	var facade := BoxMesh.new()
 	facade.size = Vector3.ONE

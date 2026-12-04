@@ -170,6 +170,13 @@ var _bay_reflection_strip: Image
 var _street_lights: Array[SpotLight3D] = []
 var _street_light_shadows := false
 var _street_shadow_cell := -1
+var _day_active := false
+var _day_state: Dictionary = {}
+var _day_sky: Sky
+var _day_water: ShaderMaterial
+var _day_lamp_power := -1.0
+var _day_glow_base := 0.18
+var _day_exposure_base := 0.84
 
 func load_route() -> bool:
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://route.json"))
@@ -299,17 +306,18 @@ func build() -> void:
 	add_child(_speed_post)
 	_speed_post.build(_mobile)
 
-func harbour_halo(center: Vector3, radius: float, tint: Color) -> void:
+func harbour_halo(center: Vector3, radius: float, tint: Color, safety := false) -> void:
 	var tile := Vector2i(floori(center.x / 300.0), floori(center.z / 300.0))
 	if not _halo_tiles.has(tile):
 		_halo_tiles[tile] = _surface()
-	preload("res://mobile_halos.gd").append(_halo_tiles[tile], center, radius, tint)
+	preload("res://mobile_halos.gd").append(_halo_tiles[tile], center, radius, tint, safety)
 
 func set_tail_reflections(hero: Node3D, braking: bool, traffic_pose: Vector4) -> void:
 	var mat := _wet_infinite if endless else _wet_fixed
 	mat.set_shader_parameter("rear_pose", tail_pose(hero))
-	mat.set_shader_parameter("brake_gain", 2.35 if braking else 0.82)
-	mat.set_shader_parameter("traffic_pose", traffic_pose)
+	var power := clampf(_day_lamp_power,0.0,1.0) if _day_active else 1.0
+	mat.set_shader_parameter("brake_gain", 2.35 if braking else 0.82*power)
+	mat.set_shader_parameter("traffic_pose", traffic_pose if power > .01 else Vector4.ZERO)
 
 static func tail_pose(car: Node3D) -> Vector4:
 	var forward := car.transform.basis.z
@@ -352,7 +360,7 @@ func update_visuals(station: float, speed: float, running: bool, cockpit: bool) 
 		_position_pc_probes(station)
 		if endless:
 			segment_pool.update_near_lighting(station_origin + station)
-	if endless and _night_environment:
+	if not _day_active and endless and _night_environment:
 		if miami:
 			_update_miami_ambiance(station_origin+station)
 		else:
@@ -531,6 +539,116 @@ func apply_night_profile(options: Dictionary) -> void:
 	_baseline_depth = _night_environment.environment.fog_depth_end
 	_baseline_density = _night_environment.environment.fog_density
 	_previous_ambiance_sample = -1
+	if _day_active and not _day_state.is_empty():
+		_setup_day_resources()
+		apply_day_night(_day_state,true)
+
+func _setup_day_resources() -> void:
+	var env := _night_environment.environment
+	if not _day_sky:
+		_day_sky = Sky.new()
+		_day_sky.radiance_size = Sky.RADIANCE_SIZE_64
+		_day_sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://miami_sky.gdshader")
+		material.set_shader_parameter("wisps",preload("res://assets/environment/miami/sunset_clouds.png"))
+		material.set_shader_parameter("use_global_cycle",true)
+		_day_sky.sky_material = material
+	env.sky = _day_sky
+	env.background_mode = Environment.BG_SKY
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.ambient_light_sky_contribution = .20
+	_day_glow_base = env.glow_intensity
+	_day_exposure_base = env.tonemap_exposure
+	_night_key.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	_night_rim.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	_night_rim.shadow_enabled = false
+	_day_water = null
+	if miami and is_instance_valid(_miami_pool):
+		for child in _miami_pool.get_children():
+			if child is MeshInstance3D and (child.layers & Miami.SEA_LAYER) != 0:
+				if child.material_override is ShaderMaterial:
+					_day_water = child.material_override
+					break
+	_day_lamp_power = -1.0
+
+func set_day_night_active(enabled: bool) -> void:
+	if not is_instance_valid(_night_environment):
+		return
+	_day_active = enabled
+	if enabled:
+		_setup_day_resources()
+		return
+	if is_instance_valid(_day_water):
+		for uniform: StringName in [&"daylight",&"twilight",&"nightfall",&"dawn_mix",&"sun_dir",&"moon_dir"]:
+			_day_water.set_shader_parameter(uniform,null)
+	_day_water = null
+	RenderingServer.global_shader_parameter_set(&"nightshift_night_lights",1.0)
+	_set_open_air_lamps(1.0,true)
+	_night_key.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
+	_night_rim.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
+	_night_key.basis = _sun_basis
+	if not _profile_options.is_empty():
+		apply_night_profile(_profile_options)
+
+func apply_day_night(values: Dictionary, force := false) -> void:
+	if not _day_active or not is_instance_valid(_night_environment):
+		return
+	_day_state = values
+	var day: float = values.daylight
+	var twilight: float = values.twilight
+	var night: float = values.night
+	var lamp: float = values.lamp
+	var sky_weights := Vector4(day,twilight,night,float(values.dawn))
+	var sun: Vector3 = values.sun_dir
+	var moon: Vector3 = values.fill_dir
+	# Global uniforms drive only the visible sky. The radiance cubemap is
+	# stationary and remains valid throughout the whole real-time cycle.
+	RenderingServer.global_shader_parameter_set(&"nightshift_sky_cycle",sky_weights)
+	RenderingServer.global_shader_parameter_set(&"nightshift_sky_sun",sun)
+	RenderingServer.global_shader_parameter_set(&"nightshift_sky_moon",moon)
+	RenderingServer.global_shader_parameter_set(&"nightshift_night_lights",lamp)
+	var env := _night_environment.environment
+	var ambient: Color = values.ambient_color
+	var fog: Color = values.fog_color
+	if not miami:
+		ambient = ambient.lerp(Color("#b2b7ce"),.13*night)
+		fog = fog.lerp(Color("#657a9d"),.10*night)
+	env.ambient_light_color = ambient
+	env.ambient_light_energy = float(values.ambient_energy)+.18*night
+	env.fog_light_color = fog
+	env.fog_light_energy = float(values.fog_energy)+.15*night
+	env.fog_sun_scatter = .10*day+.07*twilight
+	env.background_energy_multiplier = .92+.13*night
+	env.tonemap_exposure = clampf(_day_exposure_base,.79,1.03)*float(values.exposure)
+	env.glow_intensity = _day_glow_base*float(values.glow)
+	_night_key.basis = Basis.looking_at(-sun,Vector3.UP)
+	_night_key.light_color = values.key_color
+	_night_key.light_energy = values.key_energy
+	_night_rim.basis = Basis.looking_at(-moon,Vector3.UP)
+	_night_rim.light_color = values.fill_color
+	_night_rim.light_energy = values.fill_energy
+	_night_rim.visible = _night_rim.light_energy > .01
+	if is_instance_valid(_day_water):
+		_day_water.set_shader_parameter("daylight",day)
+		_day_water.set_shader_parameter("twilight",twilight)
+		_day_water.set_shader_parameter("nightfall",night)
+		_day_water.set_shader_parameter("dawn_mix",sky_weights.w)
+		_day_water.set_shader_parameter("sun_dir",sun)
+		_day_water.set_shader_parameter("moon_dir",moon)
+	_set_open_air_lamps(lamp,force)
+
+func _set_open_air_lamps(power: float, force: bool) -> void:
+	var quantized := roundf(clampf(power,0.0,1.0)*48.0)/48.0
+	if not force and is_equal_approx(quantized,_day_lamp_power):
+		return
+	_day_lamp_power = quantized
+	for light in _fixed_lights:
+		if light.get_meta("nightshift_open_air_lamp",false):
+			light.light_energy = float(light.get_meta("nightshift_nominal_energy",1.0))*quantized
+	if is_instance_valid(segment_pool) and segment_pool.has_method("set_night_factor"):
+		segment_pool.set_night_factor(quantized)
 
 func _shader(code: String) -> ShaderMaterial:
 	var shader := Shader.new()
@@ -1205,7 +1323,7 @@ func _commit_structures() -> void:
 			instance.position = origin
 			instance.multimesh = instanced_mesh
 			instance.material_override = material
-			if material == _reflector or material == _lamp_glass or material == _cable:
+			if material == _reflector or material == _lamp_glass or material == _cable or material.has_meta("nightshift_safety_lens"):
 				instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			if material.has_meta("road_detail_range"):
 				if _mobile:

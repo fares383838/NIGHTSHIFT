@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://nightshift_scene_lighting.gdshaderinc"
 varying vec3 local_pos;
 varying vec3 eye;
 void vertex(){
@@ -18,7 +19,9 @@ void fragment(){
 	float pendant=1.-smoothstep(.06,.094,length((back-vec2(.52,.63))*vec2(.77,1.6)));
 	float counter=(1.-smoothstep(.22,.24,back.y))*smoothstep(-.15,.15,back.x);
 	room=mix(room,vec3(.08,.092,.082),counter*.75+cord*.2);
-	ALBEDO=mix(room,COLOR.rgb,.17);
-	EMISSION=.37*room+pendant*vec3(1.08,.57,.21);
+	float night = decorative_lighting();
+	vec3 daylight_glass = mix(vec3(.047,.063,.071), COLOR.rgb*.18, recess*.45);
+	ALBEDO=mix(daylight_glass, mix(room,COLOR.rgb,.17), night);
+	EMISSION=(.37*room+pendant*vec3(1.08,.57,.21))*night;
 	METALLIC=.10; ROUGHNESS=.37; SPECULAR=.29;
 }

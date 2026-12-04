@@ -9,7 +9,8 @@ const AHEAD := 15
 const COUNT := BEHIND + AHEAD + 1
 const SIGNS := ["湾岸線   BAYSHORE", "本線   THROUGH TRAFFIC", "横浜港   YOKOHAMA PORT", "東京方面   TOKYO"]
 const SIGN_COLORS := [Color("#def7dc"), Color("#dcf3ff"), Color("#ffedc7"), Color("#e1ffed")]
-enum Surface { ROAD, CONCRETE, STEEL, LIGHT, COOL, CITY, MARKER, SIGN, GROUND, HOUSING }
+enum Surface { ROAD, CONCRETE, STEEL, LIGHT, COOL, CITY, MARKER, SIGN, GROUND, HOUSING, SAFETY_LAMP }
+const SCENE_LENS = preload("res://nightshift_scenery_lens.gdshader")
 const SIGN_HEIGHT := 7.25
 const CLEAR_HEIGHT := 5.4
 const PROFILE := [Vector2(-0.18, -0.28), Vector2(-0.10, 0.70), Vector2(0.10, 0.70), Vector2(0.18, -0.28)]
@@ -31,6 +32,7 @@ var _near_cell := -9999
 var _budget_tier := -1
 var active_segments := 0
 var active_lamps := 0
+var _lamp_night_factor := 1.0
 var _corners := PackedVector3Array()
 var _normals := PackedVector3Array()
 var _uv := PackedVector2Array()
@@ -55,10 +57,10 @@ func prepare(world) -> void:
 	_road_right = world.FAR_EDGE
 	_median = world.OTHER_CARRIAGEWAY * 0.5
 	_materials.assign([_asphalt, world._concrete, world._steel,
-		world._emissive(Color("#ffd5a0"), 1.15), world._emissive(Color("#bfdaed"), 1.30),
-		world._city_material(), world._emissive(Color("#e89c46"), 0.46),
+		_lens(Color("#ffd5a0"), 1.15), _lens(Color("#bfdaed"), 1.30),
+		world._city_material(), _lens(Color("#e89c46"), 0.46),
 		world._material(Color("#135951"), 0.55), world._material(Color("#342e3a"), 0.87),
-		world._material(Color("#2b3544"), 0.51, 0.44)])
+		world._material(Color("#2b3544"), 0.51, 0.44), _lens(Color("#c5dcf4"), 1.30, 0.68)])
 	_create_bay()
 	var cube := BoxMesh.new()
 	cube.size = Vector3.ONE
@@ -100,6 +102,36 @@ func prepare(world) -> void:
 		_indices.append(-1)
 	set_mobile_material(_mobile_view)
 
+func _lens(color: Color, energy: float, safety_floor := 0.0) -> ShaderMaterial:
+	var lens := ShaderMaterial.new()
+	lens.shader = SCENE_LENS
+	lens.set_shader_parameter("solid_color", color)
+	lens.set_shader_parameter("vertex_tint", false)
+	lens.set_shader_parameter("energy_srgb", energy * 0.76)
+	lens.set_shader_parameter("energy_linear", energy)
+	lens.set_shader_parameter("safety_floor", safety_floor)
+	return lens
+
+## Only existing pooled real spotlights need a CPU update. All modeled
+## fixtures, halos, windows and pavement sample the shared GPU uniform.
+func set_night_factor(factor: float) -> void:
+	_lamp_night_factor = clampf(factor, 0.0, 1.0)
+	active_lamps = 0
+	for lamp in _lamps:
+		_apply_lamp_power(lamp)
+		active_lamps += int(lamp.visible)
+	for lamp in _near_lamps:
+		_apply_lamp_power(lamp)
+
+func _apply_lamp_power(lamp: SpotLight3D) -> void:
+	var supply := maxf(_lamp_night_factor, float(lamp.get_meta("nightshift_safety_floor", 0.0)))
+	lamp.light_energy = float(lamp.get_meta("nightshift_nominal_energy", 0.0)) * supply
+	lamp.visible = bool(lamp.get_meta("nightshift_route_visible", false)) and supply > 0.008
+
+func _set_lamp_source(lamp: SpotLight3D, kind: int, energy: float) -> void:
+	lamp.set_meta("nightshift_nominal_energy", energy)
+	lamp.set_meta("nightshift_safety_floor", 0.68 if kind in [3, 4] else 0.0)
+
 func enable_near_lighting(enabled: bool) -> void:
 	if enabled and _near_lamps.is_empty():
 		for i in 8:
@@ -114,6 +146,7 @@ func enable_near_lighting(enabled: bool) -> void:
 			add_child(spot)
 			_near_lamps.append(spot)
 	for spot in _near_lamps:
+		spot.set_meta("nightshift_route_visible", false)
 		spot.visible = false
 	_near_cell = -9999
 
@@ -127,8 +160,10 @@ func update_near_lighting(station: float) -> void:
 		var spot := _near_lamps[posmod(pole,_near_lamps.size())]
 		var n := posmod(pole,10)
 		# Fixtures 2 and 7 already have a pooled long-range spotlight.
-		spot.visible = pole >= 0 and n not in [2,7]
-		if not spot.visible:
+		var available := pole >= 0 and n not in [2,7]
+		spot.set_meta("nightshift_route_visible", available)
+		if not available:
+			spot.visible = false
 			continue
 		var segment := floori(pole / 10.0)
 		var kind := route.kind(segment)
@@ -137,7 +172,8 @@ func update_near_lighting(station: float) -> void:
 		var target := source - Vector3.UP * 6.1 + mount.basis.x * (2.7 if n%2 == 0 else -2.7)
 		spot.transform = Transform3D(Basis.IDENTITY,source).looking_at(target)
 		spot.light_color = Color("#d2deed") if kind == 3 else Color("#ffb679")
-		spot.light_energy = 5.8
+		_set_lamp_source(spot, kind, 5.8)
+		_apply_lamp_power(spot)
 
 func update_pc_pavement(source: ShaderMaterial) -> void:
 	for parameter in ["wetness","rain_ripples"]:
@@ -183,6 +219,7 @@ func advance(station: float, budget: PerformanceManager = null) -> void:
 		slot.transform = route.anchor(index)
 		var template := k * Route.Section.size() + section
 		slot.mesh = _library[template]
+		slot.set_instance_shader_parameter("baked_safe_pools", 2.0 if k == 3 else (1.0 if k == 4 else 0.0))
 		_halo_slots[i].mesh = _halo_library[template]
 		var label := _signs[i]
 		label.visible = k in [0, 3, 5, 7]
@@ -200,7 +237,7 @@ func advance(station: float, budget: PerformanceManager = null) -> void:
 			lamp.transform = Transform3D(Basis.IDENTITY, pos).looking_at(target)
 			var variant := route.sign_variant(index)
 			lamp.light_color = Ambiance.light_color(k, variant)
-			lamp.light_energy = Ambiance.light_energy(k, variant)
+			_set_lamp_source(lamp, k, Ambiance.light_energy(k, variant))
 		_indices[i] = index
 	active_segments = last - first + 1
 	active_lamps = 0
@@ -210,9 +247,10 @@ func advance(station: float, budget: PerformanceManager = null) -> void:
 		_slots[i].visible = visible_segment
 		var visible_lamps := not _mobile_view and not _native_mobile and visible_segment and absi(index - current) <= lamp_reach
 		for j in (0 if _native_mobile else 2):
-			_lamps[i * 2 + j].visible = visible_lamps
-		if visible_lamps:
-			active_lamps += 2
+			var lamp := _lamps[i * 2 + j]
+			lamp.set_meta("nightshift_route_visible", visible_lamps)
+			_apply_lamp_power(lamp)
+			active_lamps += int(lamp.visible)
 
 func _create_bay() -> void:
 	var sea := MeshInstance3D.new()
@@ -369,16 +407,18 @@ func _street_light(k: int, section: int, n: int, road_frame: Transform3D) -> voi
 		_beam(Surface.STEEL, base, top, 0.125)
 		_beam(Surface.STEEL, top - Vector3.UP * 0.27, fixture.origin + Vector3.UP * 0.05, 0.10)
 	_box(Surface.HOUSING, fixture, Vector3.ZERO, Vector3(0.50, 0.15, 0.77))
-	_box(Surface.COOL if k in [3, 4, 6] else Surface.LIGHT, fixture, Vector3(0, -0.081, 0), Vector3(0.31, 0.024, 0.49))
-	_halo(fixture.origin - Vector3.UP*0.11,1.30, Color("#d1e4fb") if k == 3 else Color("#ffc183"))
+	var safety := k in [3, 4]
+	var lens := Surface.SAFETY_LAMP if safety else (Surface.COOL if k == 6 else Surface.LIGHT)
+	_box(lens, fixture, Vector3(0, -0.081, 0), Vector3(0.31, 0.024, 0.49))
+	_halo(fixture.origin - Vector3.UP*0.11,1.30, Color("#d1e4fb") if safety else Color("#ffc183"), safety)
 	var rail_x := _road_left - 0.27 if inward > 0.0 else _road_right + 0.27
 	var marker := Transform3D(frame.basis, _edge(road_frame, rail_x, 0.70))
 	_box(Surface.HOUSING, marker, Vector3(0, 0.055, 0), Vector3(0.115, 0.115, 0.21))
 	_box(Surface.MARKER, marker, Vector3(0, 0.058, 0.108), Vector3(0.082, 0.070, 0.012))
 
 
-func _halo(pos: Vector3, radius: float, color: Color) -> void:
-	preload("res://mobile_halos.gd").append(_halo_batch,pos,radius,color)
+func _halo(pos: Vector3, radius: float, color: Color, safety := false) -> void:
+	preload("res://mobile_halos.gd").append(_halo_batch,pos,radius,color,safety)
 
 func _gantry(k: int, section: int) -> void:
 	var sign := _sign_frame(k, section)
@@ -428,7 +468,7 @@ func _decor(f: Transform3D, n: int) -> void:
 				_box(Surface.CONCRETE, anchor, Vector3.ZERO, Vector3(0.73, 1.41, 0.71))
 				_box(Surface.HOUSING, anchor, Vector3(0, 0.72, 0), Vector3(0.31, 0.23, 0.35))
 				_beam(Surface.STEEL, top, anchor.origin + Vector3.UP * 0.78, 0.13)
-				_halo(top.lerp(anchor.origin,0.68),0.82, Color("#b7caff"))
+				_halo(top.lerp(anchor.origin,0.68),0.82, Color("#b7caff"), true)
 		_box(Surface.STEEL,f,Vector3(_median,22,0),Vector3(29,1.3,1.2))
 	if _k == 5 and n == 5:
 		var ramp := _upright(f).rotated_local(Vector3.UP, 0.87)
@@ -457,7 +497,7 @@ func _port(frame: Transform3D) -> void:
 			_beam(Surface.HOUSING, base + frame.basis.x * 11.0, top, 0.80)
 		_beam(Surface.STEEL, frame * Vector3(-155, 16, depth), frame * Vector3(-80, 16, depth), 1.85)
 		_beam(Surface.STEEL, frame * Vector3(-127.5, 23, depth), frame * Vector3(-81, 16, depth), 0.64)
-		_halo(frame * Vector3(-127.5,23.4,depth),1.75,Color("#ff462d"))
+		_halo(frame * Vector3(-127.5,23.4,depth),1.75,Color("#ff462d"), true)
 		_box(Surface.MARKER, frame, Vector3(-127.5, 23, depth), Vector3(0.58, 0.38, 0.55))
 
 

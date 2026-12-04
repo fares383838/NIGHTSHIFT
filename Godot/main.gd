@@ -23,6 +23,7 @@ const NEAR_REARM_DISTANCE := 5.0
 const NEAR_REARM_TIME := 0.24
 const NEAR_FOV_LIFE := 0.40
 const NearMissAudio = preload("res://near_miss_audio.gd")
+const DayNightManager = preload("res://day_night_manager.gd")
 const DriverProgress = preload("res://driver_progress.gd")
 const Pursuit = preload("res://pursuit.gd")
 const PURSUIT_FLASH_COLORS := [Color("#2e70ff"), Color("#ff223e")]
@@ -155,6 +156,10 @@ var lan_traffic := preload("res://lan_traffic.gd").new()
 var traffic_ai := preload("res://traffic_ai.gd").new(LANE)
 var opposing_traffic: Array[Dictionary] = []
 var score := RiskScore.new()
+var day_night := DayNightManager.new()
+var _day_clock_live := false
+var _day_frame_delay := 0.0
+var _day_last_serial_power := -1.0
 var near_miss_audio: Node
 var _near_tick_dt := 1.0/60.0
 var _near_speed_from := 0.0
@@ -505,6 +510,7 @@ func _update_player_pose(dt: float) -> void:
 func _process(dt: float) -> void:
 	if not is_instance_valid(camera) or not camera.is_inside_tree():
 		return
+	_advance_day_night(dt)
 	if state == "menu":
 		_showcase(dt)
 	elif state == "intro":
@@ -748,8 +754,8 @@ func _select_car(index: int) -> void:
 	if info["code"] == "GOLF_R":
 		front_optics = RenderQuality.golf_headlights(player_model)
 		GolfFrontLamps.bind_player_signals(player_model, player_signals)
-	elif info.code == "A45S" or info.get("fleet", false):
-		front_optics = vehicle_rig._amg_front_optics
+	else:
+		front_optics = vehicle_rig.front_optics()
 	high_beams = HighBeams.new()
 	vehicle_rig._body.add_child(high_beams)
 	high_beams.position = -VehicleVisuals.BODY_PIVOT
@@ -1132,6 +1138,9 @@ func _show_menu() -> void:
 	if state == "intro" or (state == "paused" and _paused_from == "intro"):
 		_clear_intro_fx()
 	state = "menu"
+	_day_clock_live = false
+	world.set_day_night_active(false)
+	_set_day_player_power(1.0)
 	world.select_route(false)
 	_reset_rival_kit()
 	rival.reset(0)
@@ -1205,10 +1214,12 @@ func _start(with_intro: bool = false) -> void:
 		return
 	var florida := lan.miami if _lan_driving else miami_selected
 	var use_brain := endless_selected and not _lan_driving
+	var day_seed: int = lan.route_seed if _lan_driving else 305
 	traffic_ai.adaptive = use_brain or (_lan_driving and lan.shared_traffic)
 	traffic_ai.far_interval = traffic_ai.CONTROL_STEPS[2]
 	if use_brain:
 		var session_seed := _route_rng.randi()
+		day_seed = session_seed
 		brain_memory = MemorySystem.new()
 		route_brain = RouteBrain.new()
 		route_brain.memory = brain_memory
@@ -1325,6 +1336,9 @@ func _start(with_intro: bool = false) -> void:
 	_follow_camera(0, true)
 	_update_hud()
 	if with_intro:
+		# Restore authored output before the first cinematic frame controls
+		# whether each optic is lit. The day clock owns them after handoff.
+		_set_day_player_power(1.0)
 		state = "intro"
 		_intro_time = 0.0
 		cockpit.set_active(false)
@@ -1335,6 +1349,73 @@ func _start(with_intro: bool = false) -> void:
 	else:
 		hud.show()
 		touch.visible = using_touch
+
+	day_night.reset(day_seed)
+	_day_clock_live = true
+	_day_frame_delay = 0.0
+	_day_last_serial_power = -1.0
+	world.set_day_night_active(true)
+	_apply_day_night(true)
+	if _lan_driving and lan.is_host():
+		lan.publish_day_clock(day_night.elapsed)
+
+
+func _advance_day_night(dt: float) -> void:
+	if not _day_clock_live:
+		return
+	# Local pause freezes solo time; a networked world stays live while a
+	# participant reads the pause menu or watches a result.
+	var live_lan := _lan_driving and is_instance_valid(lan) and lan.is_driving()
+	if state not in ["intro","running"] and not live_lan:
+		return
+	day_night.advance(dt)
+	if live_lan and lan.is_host():
+		lan.publish_day_clock(day_night.elapsed)
+	_day_frame_delay -= dt
+	if _day_frame_delay <= 0.0:
+		_apply_day_night()
+
+
+func _apply_day_night(force := false) -> void:
+	if not _day_clock_live or not is_instance_valid(world):
+		return
+	_day_frame_delay = 1.0/30.0
+	var lighting := day_night.sample()
+	world.apply_day_night(lighting,force)
+	var power := roundf(float(lighting.lamp)*48.0)/48.0
+	if not force and is_equal_approx(power,_day_last_serial_power):
+		return
+	_day_last_serial_power = power
+	if state!="intro" or _intro_skipped:
+		_set_day_player_power(power)
+	# Set the existing optics even for hidden pooled cars. A respawn never
+	# displays a bright daytime or dark nighttime frame before its next update.
+	for pool in [traffic,opposing_traffic,pursuit.units]:
+		for car: Dictionary in pool:
+			if car.has("lamps") and is_instance_valid(car.lamps):
+				car.lamps.set_running_light_power(power)
+	for car: RemoteLanCar in remote_cars.values():
+		car.set_day_light_power(power)
+
+
+func _set_day_player_power(power: float) -> void:
+	if is_instance_valid(low_beams):
+		low_beams.set_running_light_power(power)
+	if is_instance_valid(high_beams):
+		high_beams.set_running_light_power(power)
+	if is_instance_valid(player_model):
+		GolfFrontLamps.set_dipped_optics_power(player_model,power)
+	if vehicle_rig:
+		vehicle_rig.set_running_light_power(power)
+
+
+func _receive_day_clock(authority_elapsed: float) -> void:
+	if not _day_clock_live or not _lan_driving:
+		return
+	var initial := not day_night._authority_seen
+	day_night.apply_authority(authority_elapsed)
+	if initial and day_night._authority_seen:
+		_apply_day_night(true)
 
 
 func _is_intro_skip(event: InputEvent) -> bool:
@@ -1357,6 +1438,7 @@ func _skip_intro() -> void:
 		# Skip the camera, not the shared rolling lead-in. Clients still
 		# take control at the same simulation time and station.
 		_clear_intro_fx()
+		_apply_day_night(true)
 		_follow_camera(0.0, true)
 		ui.intro_overlay.hide()
 		hud.hide()
@@ -1486,6 +1568,7 @@ func _finish_intro() -> void:
 		elapsed += _intro_time if _lan_driving else maxf(0.0, _intro_time - 13.5 / INTRO_SPEED)
 	_follow_camera(0.0, true)
 	state = "running"
+	_apply_day_night(true)
 	_publish_lan_lights()
 	_update_hud()
 	ui.intro_overlay.hide()
@@ -2558,6 +2641,7 @@ func _build_lan() -> void:
 	lan.remote_joined.connect(_add_lan_car)
 	lan.remote_left.connect(_remove_lan_car)
 	lan.drive_started.connect(_start_lan_drive)
+	lan.day_clock_received.connect(_receive_day_clock)
 	lan.race_decided.connect(_on_lan_result)
 	lan.contest_cancelled.connect(_cancel_unfinished_lan)
 	lan.remote_snapshot.connect(_receive_driver_pose)
@@ -2677,6 +2761,8 @@ func _add_lan_car(car_index: int, id := 1) -> void:
 	remote_cars[id] = car
 	world.add_child(car)
 	car.build(_driver_scene(car_index), info, PackedStringArray(SIGNAL_LENSES.get(info.code, [])))
+	if _day_clock_live:
+		car.set_day_light_power(clampf(_day_last_serial_power,0.0,1.0))
 
 func _receive_driver_pose(pose: Transform3D, velocity: float, steering: float, id: int) -> void:
 	if remote_cars.has(id):

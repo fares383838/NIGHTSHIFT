@@ -1,4 +1,5 @@
 shader_type spatial;
+#include "res://nightshift_scene_lighting.gdshaderinc"
 varying vec2 facade;
 varying float rooftop;
 varying float height_fraction;
@@ -31,10 +32,13 @@ void fragment(){
 	vec3 sky = mix(pastel, vec3(.99,.62,.45), band);
 	vec3 pane_color = sky * (.77 + .13*room + .08*blinds);
 	vec3 stone = mix(pastel,vec3(.97,.88,.77),.45);
-	ALBEDO = mix(stone,pane_color,glass);
 	METALLIC = mix(.02,.13,glass);
 	ROUGHNESS = mix(.69,.42+.08*room,glass);
 	SPECULAR = mix(.20,.27,glass);
-	// Fill the shaded faces below the bloom threshold and keep warm rooms legible.
-	EMISSION = mix(stone,pane_color,glass)*.21 + glass*(1.-sill)*lit*vec3(.19,.11,.06);
+	// Passive glazing fill is distinct from the powered rooms. A blue-gray
+	// window field by day still shows its depth, blinds, mullions and sills.
+	float night = decorative_lighting();
+	vec3 room_lamp = vec3(.44,.24,.10) * lit * (1.-sill);
+	ALBEDO = mix(stone, pane_color + room_lamp*.32*night, glass);
+	EMISSION = pane_color * glass * .045 + glass * room_lamp * night;
 }

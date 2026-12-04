@@ -274,12 +274,12 @@ func _build_intro() -> void:
 	intro_top = ColorRect.new()
 	intro_bottom = ColorRect.new()
 	for bar in [intro_top, intro_bottom]:
-		bar.color = Color("#06090f")
+		bar.color = Color.BLACK
 		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		intro_overlay.add_child(bar)
 	intro_top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	intro_bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	var skip := _button("PASSER", game._finish_intro, 16, 36)
+	var skip := _button("PASSER", game._skip_intro, 16, 36)
 	skip.name = "SkipIntro"
 	skip.focus_mode = Control.FOCUS_NONE
 	intro_overlay.add_child(skip)
@@ -305,21 +305,30 @@ func _build_intro() -> void:
 	intro_overlay.hide()
 
 
-func update_intro(progress: float, transition_fade: float = 0.0) -> void:
+func update_intro(progress: float) -> void:
 	intro_caption.get_child(1).text = "MIAMI   /   FLORIDA" if game.world.miami else "ENTRÉE SUR LA WANGAN"
-	var mobile: bool = game.mobile_profile >= 0
+	var mobile: bool = game.using_touch
 	var skip := intro_overlay.get_node("SkipIntro") as Button
-	skip.offset_bottom = -23.0 if mobile else -40.0
+	var label := "PASSER" if mobile else "ESPACE · PASSER"
+	if skip.text != label:
+		skip.text = label
+	skip.offset_bottom = -18.0 if mobile else -39.0
+	skip.offset_top = skip.offset_bottom - 36.0
 	intro_caption.visible = mobile
-	intro_caption.modulate.a = 1.0 - smoothstep(0.58,0.88,progress)
+	intro_caption.modulate.a = 0.0
 	var seconds: float = progress * game.INTRO_DURATION
-	var bar_height := 22.0 * (1.0 - smoothstep(3.65, 3.8, seconds))
+	var source_size := intro_overlay.size
+	var cinema_bar := maxf(0.0, (source_size.y - source_size.x * (9.0 / 21.0)) * 0.5)
+	var lift: float = Tween.interpolate_value(0.0, 1.0, clampf(seconds - 4.48, 0.0, game.INTRO_DURATION - 4.48),
+		game.INTRO_DURATION - 4.48, Tween.TRANS_QUINT, Tween.EASE_IN_OUT)
+	var bar_height := roundf(cinema_bar * (1.0 - lift))
 	intro_top.offset_bottom = bar_height
 	intro_bottom.offset_top = -bar_height
-	if seconds >= 1.0 and seconds < 1.065:
-		intro_fade.color = Color(0.88,0.93,1.0,0.14*(1.0-smoothstep(1.0,1.065,seconds)))
-	else:
-		intro_fade.color = Color(0,0,0,maxf(transition_fade,1.0-smoothstep(0.0,0.033,progress)))
+	skip.offset_bottom = -minf(25.0, maxf(10.0, bar_height * 0.33))
+	skip.offset_top = skip.offset_bottom - 36.0
+	skip.modulate.a = 0.68 * (1.0 - smoothstep(4.44, 4.94, seconds))
+	skip.visible = skip.modulate.a > 0.01
+	intro_fade.color.a = 0.0
 
 
 func _build_modal() -> void:

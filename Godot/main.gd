@@ -33,6 +33,7 @@ const RemoteLanCar = preload("res://remote_lan_car.gd")
 const ServerBrowser = preload("res://server_browser.gd")
 const CarPaint = preload("res://car_paint.gd")
 const GolfRearLamps = preload("res://golf_rear_lamps.gd")
+const GolfFrontLamps = preload("res://golf_front_lamps.gd")
 const TrafficLights = preload("res://traffic_lights.gd")
 const SIGNAL_LENSES := {
 	"GOLF_R": ["", "light_glass"],
@@ -84,7 +85,9 @@ const ACCENT = Color("#ff9364")
 const TEXT = Color("#fff5eb")
 const SECONDARY = Color("#c0c9d1")
 const LANE = 3.5
-const INTRO_DURATION := 3.8
+const INTRO_DURATION := 5.2
+const IntroCamera = preload("res://rolling_intro_camera.gd")
+const IntroFX = preload("res://rolling_intro_fx.gd")
 const INTRO_SPEED := 100.0 / 3.6  # m/s
 const SAVE_PATH = "user://wangan.cfg"
 const DISPLAY_FONT = "res://assets/BarlowCondensed-BoldItalic.ttf"
@@ -182,6 +185,10 @@ var _paused_from := "running"
 var _intro_fill := OmniLight3D.new()
 var _intro_whoosh := AudioStreamPlayer.new()
 var _intro_time := 0.0
+var _intro_skipped := false
+var _intro_dof: MeshInstance3D
+var _intro_dof_material: ShaderMaterial
+var _camera_drive_age := INF
 var _hud_fade: Tween
 var rng := RandomNumberGenerator.new()
 var _traffic_profiles := RandomNumberGenerator.new()
@@ -325,6 +332,7 @@ func _ready() -> void:
 	_intro_fill.light_volumetric_fog_energy = 0.0
 	_intro_fill.omni_range = 7.0
 	_intro_fill.hide()
+	_build_intro_dof()
 	camera.current = true
 	camera.near = 0.12
 	camera.far = RenderQuality.MOBILE_FAR[mobile_profile] if mobile_profile >= 0 else RenderQuality.RACE_FAR_PC
@@ -472,6 +480,8 @@ func _process(dt: float) -> void:
 	elif state == "intro":
 		_advance_intro(dt)
 	elif state == "running" or state == "finished":
+		if _camera_drive_age < INF:
+			_camera_drive_age = minf(_camera_drive_age + dt, 3.0)
 		_follow_camera(dt, false)
 	if world.endless and state == "running" and DisplayServer.get_name() != "headless":
 		performance_manager.observe_frame(dt, world.segment_pool.active_segments,
@@ -570,9 +580,9 @@ func _resolve_barriers() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if state == "intro" and ((event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed) or (event is InputEventScreenTouch and event.pressed)):
+	if state == "intro" and not _intro_skipped and _is_intro_skip(event):
 		get_viewport().set_input_as_handled()
-		_finish_intro()
+		_skip_intro()
 		return
 	if event is InputEventKey:
 		if state == "menu" and ui != null and (ui.lan_has_keyboard_focus() or ui.garage_shop.editing_text()):
@@ -707,7 +717,7 @@ func _select_car(index: int) -> void:
 	var front_optics: Array[StandardMaterial3D] = []
 	if info["code"] == "GOLF_R":
 		front_optics = RenderQuality.golf_headlights(player_model)
-		preload("res://golf_front_lamps.gd").bind_player_signals(player_model, player_signals)
+		GolfFrontLamps.bind_player_signals(player_model, player_signals)
 	elif info.code == "A45S" or info.get("fleet", false):
 		front_optics = vehicle_rig._amg_front_optics
 	high_beams = HighBeams.new()
@@ -1087,6 +1097,8 @@ func _show_menu() -> void:
 	if ui.photo.visible:
 		ui.photo.close()
 	_set_look_back(false)
+	if state == "intro" or (state == "paused" and _paused_from == "intro"):
+		_clear_intro_fx()
 	state = "menu"
 	world.select_route(false)
 	_reset_rival_kit()
@@ -1241,6 +1253,8 @@ func _start(with_intro: bool = false) -> void:
 	lateral_speed = 0.0
 	heading_offset = 0.0
 	chassis.rotation = Vector3.ZERO
+	_intro_skipped = false
+	_camera_drive_age = 0.0 if with_intro else INF
 	if vehicle_rig:
 		vehicle_rig.reset_motion()
 		set_indicator(GolfRearLamps.Indicator.OFF)
@@ -1286,14 +1300,103 @@ func _start(with_intro: bool = false) -> void:
 		touch.visible = using_touch
 
 
+func _is_intro_skip(event: InputEvent) -> bool:
+	if not event.is_pressed() or event.is_echo():
+		return false
+	if event is InputEventKey:
+		return event.keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE]
+	if event is InputEventJoypadButton:
+		return event.button_index in [JOY_BUTTON_A, JOY_BUTTON_START]
+	if event is InputEventMouseButton:
+		return event.button_index == MOUSE_BUTTON_LEFT
+	return event is InputEventScreenTouch
+
+
+func _skip_intro() -> void:
+	if state != "intro" or _intro_skipped:
+		return
+	_intro_skipped = true
+	if _lan_driving:
+		# Skip the camera, not the shared rolling lead-in. Clients still
+		# take control at the same simulation time and station.
+		_clear_intro_fx()
+		_follow_camera(0.0, true)
+		ui.intro_overlay.hide()
+		hud.hide()
+		_publish_lan_lights()
+	else:
+		_finish_intro()
+
+
+func _apply_intro_tails(active: bool) -> void:
+	if vehicle_rig._golf_rear_lamps:
+		vehicle_rig._golf_rear_lamps.set_parking(active)
+	else:
+		vehicle_rig._set_glow(vehicle_rig.TAIL_GLOW if active else 0.0)
+
+
+func _build_intro_dof() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.0, 2.0)
+	_intro_dof_material = ShaderMaterial.new()
+	_intro_dof_material.shader = preload("res://rolling_intro_dof.gdshader")
+	_intro_dof_material.render_priority = -125
+	_intro_dof = MeshInstance3D.new()
+	_intro_dof.name = "IntroDepthOfField"
+	_intro_dof.mesh = quad
+	_intro_dof.material_override = _intro_dof_material
+	_intro_dof.extra_cull_margin = 64.0
+	_intro_dof.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_intro_dof.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	camera.add_child(_intro_dof)
+	_intro_dof.hide()
+
+
+func _update_intro_dof(t: float) -> void:
+	if _intro_dof == null:
+		return
+	var strength: float = 1.0 - Tween.interpolate_value(0.0, 1.0, clampf(t - 0.86, 0.0, 0.44),
+		0.44, Tween.TRANS_QUINT, Tween.EASE_IN_OUT)
+	# On the lowest mobile preset, keep the same shot without a full-frame blur.
+	_intro_dof.visible = strength > 0.01 and mobile_profile != 0
+	if _intro_dof.visible:
+		var furthest_car_point := IntroCamera.focus_distance(self) + maxf(1.05, float(CAR_DATA[selected].length) * 0.31)
+		_intro_dof_material.set_shader_parameter("strength", strength * (0.72 if mobile_profile > 0 else 1.0))
+		_intro_dof_material.set_shader_parameter("focus_end", furthest_car_point)
+		_intro_dof_material.set_shader_parameter("live_camera_world", camera.global_position)
+
+
+func _clear_intro_fx() -> void:
+	_intro_fill.hide()
+	_intro_whoosh.stop()
+	if _intro_dof != null:
+		_intro_dof.hide()
+	if vehicle_rig:
+		_apply_intro_tails(true)
+		_apply_brake_lamps(false)
+	if is_instance_valid(player_model):
+		GolfFrontLamps.set_dipped_optics(player_model, true)
+	low_beams.show()
+	high_beams.set_running_lights(true)
+	high_beams.set_enabled(false)
+	arcade_feel.reset()
+	gas_input = false
+	brake_input = false
+	dynamics.throttle = 0.0
+	engine_rpm = dynamics.engine_rpm
+
+
 func _advance_intro(dt: float) -> void:
 	var step := minf(dt, INTRO_DURATION - _intro_time)
-	_intro_time += step
+	var old_time := _intro_time
+	_intro_time = minf(INTRO_DURATION, _intro_time + step)
 	station += INTRO_SPEED * step
 	var point: Vector3 = world.point_at(station, lateral)
 	var forward: Vector3 = world.tangent_at(station)
 	var heading := Vector2(forward.x, forward.z).normalized()
-	# Keep the physical state in sync so the player takes over at the same speed and position.
+	# Only presentation changes: race position and real drivetrain stay continuous.
 	dynamics.position = Vector2(point.x, point.z)
 	dynamics.velocity = heading * INTRO_SPEED
 	dynamics.yaw = heading.angle()
@@ -1302,111 +1405,51 @@ func _advance_intro(dt: float) -> void:
 	for i in range(dynamics.wheel_angles.size()):
 		dynamics.wheel_angles[i] = fposmod(dynamics.wheel_angles[i] + dynamics.wheel_omega[i] * step, TAU)
 	_update_player_pose(step)
+
 	var t := _intro_time
-	_intro_fill.visible = t < 2.8
-	var blip := sin(PI * clampf((t - 2.06) / 0.42, 0.0, 1.0))
-	gas_input = blip > 0.05
-	dynamics.throttle = blip * 0.72
-	engine_rpm = minf(redline_rpm, dynamics.engine_rpm + blip * 1100.0)
-	if t - step < 1.0 and t >= 1.0 and t < 1.16 and sound_enabled:
-		_intro_whoosh.play()
-	if t - step < 2.48 and t >= 2.48:
-		arcade_feel.flame_time = 0.16
-	arcade_feel.advance(step, gear, gear, 0.0, false, mobile_profile == 0)
-	low_beams.visible = t >= 0.32
-	high_beams.set_running_lights(t >= 0.32)
-	high_beams.set_enabled(t >= 0.32 and t < 0.48)
+	if _intro_skipped:
+		_follow_camera(step, false)
+	else:
+		var rev := IntroFX.rev(t)
+		gas_input = rev > 0.06
+		dynamics.throttle = rev
+		engine_rpm = lerpf(dynamics.engine_rpm, redline_rpm, rev)
+		_apply_intro_tails(IntroFX.tail_on(t))
+		var front_on := IntroFX.front_on(t)
+		GolfFrontLamps.set_dipped_optics(player_model, front_on)
+		low_beams.visible = front_on
+		high_beams.set_running_lights(front_on)
+		high_beams.set_enabled(IntroFX.beams_on(t))
+		arcade_feel.sample_intro(IntroFX.flame(t), IntroFX.flame_intensity(t), t, mobile_profile == 0)
+		# A restrained warm bounce to read paint, brakes and rim at ground level.
+		# It gently fades before the skyline, without a flash or moving support light.
+		var fill := 1.0 - smoothstep(2.21, 2.58, t)
+		_intro_fill.visible = fill > 0.01
+		_intro_fill.light_energy = 1.38 * fill
+		if sound_enabled and ((old_time < 2.60 and t >= 2.60 and t < 2.72)
+				or (old_time < 3.90 and t >= 3.90 and t < 4.03)):
+			_intro_whoosh.play()
+		IntroCamera.apply(self, t, rev, 0.0)
+		_update_intro_dof(t)
+		ui.update_intro(t / INTRO_DURATION)
+
+	if t >= INTRO_DURATION:
+		_finish_intro()
 	if _lan_driving:
 		lan.station = world.station_origin + station
 		lan.publish(step, player.global_transform, INTRO_SPEED, 0.0, _lan_light_bits(), indicator_mode)
-	_rolling_camera()
-	ui.update_intro(t / INTRO_DURATION)
-	if t >= INTRO_DURATION:
-		_finish_intro()
-
-
-func _rolling_camera() -> void:
-	var t := _intro_time
-	var info: Dictionary = CAR_DATA[selected]
-	var nose := float(info.length) * 0.5
-	var flank := float(info.width) * 0.5
-	var side := -1.0 if lateral <= 0.0 else 1.0
-	var shot: Vector3
-	var focus: Vector3
-	var lens: float
-	camera.near = 0.045
-	if t < 1.0:
-		shot = Vector3(side * (flank + 0.78 - 0.26*t), 0.43 + 0.08*t, nose + 2.15 + 0.85*t)
-		focus = Vector3(0, 0.64, nose * 0.63)
-		lens = lerpf(49, 44, t)
-	elif t < 1.9:
-		var slide := (t - 1.0) / 0.9
-		focus = Vector3(side*flank, 0.32, nose*0.60)
-		for wheel in vehicle_rig._wheels:
-			var hub := player.to_local(wheel.hub.global_position)
-			if wheel.front and hub.x*side > 0:
-				focus = hub
-				break
-		shot = Vector3(side*(flank + 1.06), focus.y - 0.06, focus.z + lerpf(0.53,-0.37,slide))
-		lens = lerpf(55, 50, slide)
-	elif t < 2.8:
-		var glide := (t - 1.9) / 0.9
-		var outlets: Array = info.get("exhausts", [])
-		focus = Vector3(-0.58,0.27,-nose + 0.09) if outlets.is_empty() else outlets[0]
-		shot = focus + Vector3(signf(focus.x)*(0.58 + glide*0.16),0.12,-1.26-glide*0.22)
-		lens = lerpf(47, 51, glide)
-	else:
-		_rolling_handoff(t-2.8, nose, flank)
-		return
-	camera.global_position = player.to_global(shot)
-	camera.look_at(player.to_global(focus),Vector3.UP)
-	camera.fov = lens
-
-
-func _rolling_handoff(u: float, nose: float, flank: float) -> void:
-	var inside := camera_mode == CAMERA_COCKPIT
-	var behind := Vector3(0.32,0.82,-nose-2.4)
-	var rear_pose := Transform3D(Basis.looking_at(player.to_global(Vector3(0,0.74,-nose*0.65))-player.to_global(behind)),player.to_global(behind))
-	if inside:
-		cockpit.set_active(u >= 0.60)
-		cockpit.place_camera(camera,speed)
-		camera.fov += speed_feel.fov_offset(camera_mode)
-		_apply_speed_vibration()
-	else:
-		_follow_camera(0,true)
-	var destination := camera.global_transform
-	var blend := smoothstep(0.0,1.0,u)
-	var pose := rear_pose.interpolate_with(destination,blend)
-	if inside or camera_mode == 1:
-		# Travel around the rear quarter and enter laterally through the driver's window.
-		var eye := player.to_local(destination.origin)
-		var outside := (1.0 if eye.x>=0 else -1.0)*(flank+0.65)
-		var path := Vector3(lerpf(behind.x,outside,smoothstep(0,.32,u)),lerpf(behind.y,eye.y,smoothstep(.06,.42,u)),lerpf(behind.z,eye.z,smoothstep(.29,.76,u)))
-		path.x = lerpf(path.x,eye.x,smoothstep(.76,1.,u))
-		if camera_mode == 1:
-			path.y += 0.67*sin(PI*smoothstep(.30,1.,u))
-		pose.origin = player.to_global(path)
-	camera.global_transform = pose
-	camera.fov = lerpf(49.0,camera.fov,blend)
 
 
 func _finish_intro() -> void:
 	if state != "intro":
 		return
-	_intro_fill.hide()
-	_intro_whoosh.stop()
-	low_beams.show()
-	high_beams.set_running_lights(true)
-	high_beams.set_enabled(false)
-	arcade_feel.reset()
-	gas_input = false
-	dynamics.throttle = 0.0
-	engine_rpm = dynamics.engine_rpm
+	_clear_intro_fx()
 	if world.has_finish():
 		# Keep the extra approach distance from becoming free time on the fixed course.
 		elapsed += _intro_time if _lan_driving else maxf(0.0, _intro_time - 13.5 / INTRO_SPEED)
 	_follow_camera(0.0, true)
 	state = "running"
+	_publish_lan_lights()
 	_update_hud()
 	ui.intro_overlay.hide()
 	if not hud.visible:
@@ -1415,12 +1458,13 @@ func _finish_intro() -> void:
 	touch.visible = using_touch
 	_hud_fade = create_tween()
 	ui.intro_go.visible = _intro_time >= INTRO_DURATION
-	_hud_fade.tween_property(hud, "modulate:a", 1.0, 0.12)
+	_hud_fade.tween_property(hud, "modulate:a", 1.0, 0.16).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_hud_fade.tween_interval(0.38)
 	_hud_fade.tween_callback(ui.intro_go.hide)
 
 
 func _follow_camera(dt: float, snap: bool) -> void:
+	var shake_gain := 0.0 if state == "intro" else smoothstep(0.65, 2.30, _camera_drive_age)
 	var inside := camera_mode == CAMERA_COCKPIT and not looking_back
 	speed_feel.advance(speed, dynamics.longitudinal_acceleration, dt, snap)
 	var fov_shift := speed_feel.fov_offset(camera_mode)
@@ -1437,7 +1481,7 @@ func _follow_camera(dt: float, snap: bool) -> void:
 		cockpit.pose_steering(1.0 if snap else Engine.get_physics_interpolation_fraction())
 		cockpit.place_camera(camera, speed)
 		camera.fov += fov_shift + arcade_feel.camera_kick * 0.45
-		_apply_speed_vibration()
+		_apply_speed_vibration(shake_gain)
 		cockpit.update_instruments(dt, speed, engine_rpm, gear, _route_progress(), _section_name(), world.endless, run_distance_m, dynamics.reverse_engaged)
 		cockpit.update_mirror(mobile_profile < 0 and graphics_options["shadows"] == 2)
 		_camera_anchor = player.position
@@ -1451,7 +1495,7 @@ func _follow_camera(dt: float, snap: bool) -> void:
 		camera.look_at(anchor + direction * 15.0 - Vector3.UP * 0.53)
 		camera.fov = float(car_info.bonnet_fov) + fov_shift
 		_camera_anchor = player.position
-		_apply_speed_vibration()
+		_apply_speed_vibration(shake_gain)
 		return
 	camera.near = 0.12
 	var forward: Vector3 = world.tangent_at(station)
@@ -1481,7 +1525,8 @@ func _follow_camera(dt: float, snap: bool) -> void:
 	_camera_anchor = base
 	var clock := Time.get_ticks_msec() * 0.001
 	var spring_lift := float(vehicle_rig._heave) * 0.32 if vehicle_rig else 0.0
-	var vibration := sin(station * 2.3) * minf(speed * 0.00006, 0.0035) + sin(clock * 42.0) * impact * 0.045 + spring_lift
+	var vibration := (sin(station * 2.3) * minf(speed * 0.00006, 0.0035)
+		+ sin(clock * 42.0) * impact * 0.045 + spring_lift) * shake_gain
 	var desired := base - heading * behind + Vector3.UP * (height + vibration)
 	var ahead := minf(station + 15.0 + speed * 0.18, world.simulation_limit)
 	var target: Vector3 = world.point_at(ahead, lateral * 0.94) + Vector3.UP * look_height + right * lateral_speed * 0.10
@@ -1492,15 +1537,17 @@ func _follow_camera(dt: float, snap: bool) -> void:
 	camera_target = camera_target.lerp(target, blend)
 	if camera.position.distance_squared_to(camera_target) > 0.001:
 		camera.look_at(camera_target)
-		var roll_target := -clampf(float(dynamics.lateral_acceleration) / 9.81, -1.0, 1.0) * (0.006 if camera_mode == 1 else 0.009)
+		var roll_target := -clampf(float(dynamics.lateral_acceleration) / 9.81, -1.0, 1.0) * (0.006 if camera_mode == 1 else 0.009) * shake_gain
 		camera_roll = roll_target if snap else lerpf(camera_roll, roll_target, 1.0 - exp(-dt * 9.0))
-		camera.rotate_object_local(Vector3.FORWARD, camera_roll + sin(clock * 34.0) * impact * 0.006)
+		camera.rotate_object_local(Vector3.FORWARD, camera_roll + sin(clock * 34.0) * impact * 0.006 * shake_gain)
 	camera.fov = fov + fov_shift + arcade_feel.camera_kick * 0.85
-	_apply_speed_vibration()
+	_apply_speed_vibration(shake_gain)
 
 
-func _apply_speed_vibration() -> void:
-	var local_angles := speed_feel.shake_angles(camera_mode, station)
+func _apply_speed_vibration(gain: float = 1.0) -> void:
+	if gain <= 0.0 or state == "intro":
+		return
+	var local_angles := speed_feel.shake_angles(camera_mode, station) * gain
 	camera.basis *= Basis.from_euler(local_angles)
 
 
@@ -2504,7 +2551,8 @@ func _lan_light_bits() -> int:
 	if dynamics.reverse_engaged:
 		bits |= LanSession.REVERSE
 	var lamps: GolfRearLamps = vehicle_rig._golf_rear_lamps
-	if not lamps or lamps._parking:
+	var parking := lamps._parking if lamps else (state != "intro" or _intro_skipped or IntroFX.tail_on(_intro_time))
+	if parking:
 		bits |= LanSession.PARKING
 	if lamps and lamps._fog:
 		bits |= LanSession.FOG
@@ -2518,6 +2566,8 @@ func _publish_lan_lights() -> void:
 
 func _pause() -> void:
 	_paused_from = state
+	if state == "intro":
+		_clear_intro_fx()
 	state = "paused"
 	ui.intro_overlay.hide()
 	_reset_held()
@@ -2539,7 +2589,7 @@ func _pause() -> void:
 func _resume() -> void:
 	state = _paused_from
 	modal.hide()
-	ui.intro_overlay.visible = state == "intro"
+	ui.intro_overlay.visible = state == "intro" and not _intro_skipped
 	touch.visible = using_touch and state == "running"
 
 

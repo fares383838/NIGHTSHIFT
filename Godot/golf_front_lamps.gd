@@ -37,6 +37,11 @@ static func install(model: Node3D) -> Array[StandardMaterial3D]:
 	var black := _finish(Color("#121a21"), 0.32, 0.34)
 	var steel := _finish(Color("#353f47"), 0.28, 0.73)
 	var guide := _optic(Color("#d6ebff"), 3.70)
+	var dipped := _optic(Color("#dfebff"), 2.7)
+	# These ShaderMaterials are unique to this car; drive the actual light guides
+	# as well as the road spots, not the lens meshes or reflective housings.
+	model.set_meta(&"golf_drl_materials", [guide, dipped])
+	model.set_meta(&"golf_drl_on", true)
 	var indicator := _optic(Color("#ff9826"), 8.0)
 	var inactive_indicator := _optic(Color("#c68b45"), 0.0)
 	for side: float in [1.0, -1.0]:
@@ -63,9 +68,18 @@ static func install(model: Node3D) -> Array[StandardMaterial3D]:
 		beam_cores.append(main)
 		_projector(cluster, "ModuleRoute", lens, side, 0.510, 0.50, 0.026, chrome, steel, main)
 		_projector(cluster, "ModuleCroisement", lens, side, 0.671, 0.50, 0.035, chrome, steel,
-			_optic(Color("#dfebff"), 2.7))
+			dipped)
 		_signal(cluster, lens, side, inactive_indicator, indicator)
 	return beam_cores
+
+
+static func set_dipped_optics(model: Node3D, enabled: bool) -> void:
+	if not model.has_meta(&"golf_drl_materials") or bool(model.get_meta(&"golf_drl_on")) == enabled:
+		return
+	var lenses: Array = model.get_meta(&"golf_drl_materials")
+	(lenses[0] as ShaderMaterial).set_shader_parameter("energy", 3.7 if enabled else 0.0)
+	(lenses[1] as ShaderMaterial).set_shader_parameter("energy", 2.7 if enabled else 0.0)
+	model.set_meta(&"golf_drl_on", enabled)
 
 
 static func bind_player_signals(model: Node3D, player_signals) -> void:

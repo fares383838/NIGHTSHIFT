@@ -1,0 +1,8 @@
+NIGHTSHIFT Miami procedural urban floor textures
+Original work generated for NIGHTSHIFT. No scans, photographs, or third-party
+texture sources. Reproduce from tools/build_miami_urban_textures.py (seeded
+NumPy, SciPy, Pillow) and tools/build_miami_urban_atlas.gd (Godot 4.7;
+a real GL window/virtual display is required for baking only).
+Native runtime Texture2DArray files contain four mipmapped layer pairs:
+0 weathered asphalt, 1 cast concrete, 2 turf, 3 mineral pavers.
+Albedo uses sRGB. NRH uses linear XY normals, B roughness, A height.

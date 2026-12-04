@@ -37,6 +37,15 @@ var _hidden_fixed: Array[Node3D] = []
 const Miami = preload("res://miami_coast.gd")
 var miami := false
 const Voyage = preload("res://miami_voyage.gd")
+const BrickellContact = preload("res://miami_brickell_contact.gd")
+const BRICKELL_NO_CELL := -2147483648
+var _brickell_contact := BrickellContact.new()
+var _brickell_at := 0.0
+var _brickell_visual_cell := BRICKELL_NO_CELL
+var _brickell_weight := 0.0
+var _brickell_ssao_allowed := false
+var _brickell_ssao_budget := false
+var _brickell_contact_profile := -1
 var _miami_fixed: Miami
 var _miami_voyage: Voyage
 var _miami_pool: Miami
@@ -59,6 +68,10 @@ func select_route(infinite: bool, session_seed: int = 0, director: Callable = Ca
 	endless = infinite
 	miami = florida
 	station_origin = 0.0
+	_brickell_at = 0.0
+	_brickell_visual_cell = BRICKELL_NO_CELL
+	_brickell_weight = 0.0
+	_brickell_contact.reset()
 	_stream_limit = 0.0
 	_pc_capture_cells.fill(-1)
 	_previous_ambiance_sample = -1
@@ -107,7 +120,12 @@ func road_edge(at: float, side: float) -> float:
 	return 5.96 if side < 0 else 6.48
 
 func stream_at(local_station: float) -> void:
-	segment_pool.advance(station_origin + local_station, endless_budget)
+	var absolute_at := station_origin + local_station
+	segment_pool.advance(absolute_at, endless_budget)
+	if endless and miami:
+		_brickell_at = absolute_at
+		_update_brickell_look()
+		_brickell_contact.sync(_miami_voyage,not _brickell_ssao_allowed,_brickell_contact_profile)
 	# Physics and spawners see a finite working window, never a finish line.
 	_stream_limit = local_station + 1250.0
 
@@ -539,9 +557,83 @@ func apply_night_profile(options: Dictionary) -> void:
 	_baseline_depth = _night_environment.environment.fog_depth_end
 	_baseline_density = _night_environment.environment.fog_density
 	_previous_ambiance_sample = -1
+	_configure_brickell_profile(options)
 	if _day_active and not _day_state.is_empty():
 		_setup_day_resources()
 		apply_day_night(_day_state,true)
+
+func _configure_brickell_profile(options: Dictionary) -> void:
+	var profile := int(options.get("mobile_profile",-1))
+	_brickell_contact_profile = maxi(profile,0) if _mobile else profile
+	var effects := int(options.get("high_end",0))
+	_brickell_ssao_allowed = miami and endless and effects >= 1 and _brickell_contact_profile < 0 \
+		and RenderingServer.get_current_rendering_method() == "forward_plus"
+	if _brickell_ssao_budget != _brickell_ssao_allowed:
+		_brickell_ssao_budget = _brickell_ssao_allowed
+		_apply_brickell_ssao_budget(_brickell_ssao_budget)
+	if not (miami and endless):
+		return
+	# Retain the selected settings on Yokohama and the original fixed course.
+	# In Miami Endless, the new AO pass runs in Brickell only; Mobile/GL and
+	# the PC preset with effects disabled instead use the local contact mesh.
+	var env := _night_environment.environment
+	env.ssao_enabled = false
+	if _brickell_ssao_allowed:
+		env.ssao_radius = .88 if effects == 2 else .72
+		env.ssao_power = 1.34
+		env.ssao_detail = .80
+		env.ssao_horizon = .08
+		env.ssao_sharpness = .94
+		env.ssao_light_affect = .08
+	_brickell_visual_cell = BRICKELL_NO_CELL
+	_update_brickell_look()
+	_brickell_contact.sync(_miami_voyage,not _brickell_ssao_allowed,_brickell_contact_profile)
+
+func _apply_brickell_ssao_budget(enabled: bool) -> void:
+	# Set the buffer size only on route/preset changes to avoid reallocating
+	# the effect as the infinite itinerary crosses Brickell's boundaries.
+	if RenderingServer.get_rendering_device() == null:
+		return
+	if enabled:
+		RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_MEDIUM,
+			true,.50,2,23.0,65.0)
+	else:
+		const KEY := "rendering/environment/ssao/"
+		RenderingServer.environment_set_ssao_quality(int(ProjectSettings.get_setting(KEY+"quality",2)),
+			bool(ProjectSettings.get_setting(KEY+"half_size",true)),
+			float(ProjectSettings.get_setting(KEY+"adaptive_target",.5)),
+			int(ProjectSettings.get_setting(KEY+"blur_passes",2)),
+			float(ProjectSettings.get_setting(KEY+"fadeout_from",50.0)),
+			float(ProjectSettings.get_setting(KEY+"fadeout_to",300.0)))
+
+func _exit_tree() -> void:
+	if _brickell_ssao_budget:
+		_apply_brickell_ssao_budget(false)
+
+func _update_brickell_look() -> void:
+	if not is_instance_valid(_night_environment):
+		return
+	# Sample the feather sparsely, but include the chunk in the key so the
+	# district never keeps its pass for the next chunk's first few metres.
+	var index := floori(_brickell_at/Route.LENGTH)
+	var cell := index*34+floori(fposmod(_brickell_at,Route.LENGTH)/8.0)
+	if cell == _brickell_visual_cell:
+		return
+	_brickell_visual_cell = cell
+	var chapter := _miami_voyage.itinerary.chapter(index)
+	var city := chapter.x == Voyage.B.CITY
+	_brickell_weight = 0.0
+	if city:
+		var along := _brickell_at-chapter.y*Route.LENGTH
+		_brickell_weight = roundf(smoothstep(0.0,110.0,minf(along,chapter.z*Route.LENGTH-along))*24.0)/24.0
+	var env := _night_environment.environment
+	var use_ao := _brickell_ssao_allowed and city
+	if env.ssao_enabled != use_ao:
+		env.ssao_enabled = use_ao
+	if use_ao:
+		var amount := _brickell_weight*(1.55 if int(_profile_options.get("high_end",0)) == 2 else 1.28)
+		if not is_equal_approx(env.ssao_intensity,amount):
+			env.ssao_intensity = amount
 
 func _setup_day_resources() -> void:
 	var env := _night_environment.environment
@@ -622,7 +714,10 @@ func apply_day_night(values: Dictionary, force := false) -> void:
 	env.fog_sun_scatter = .10*day+.07*twilight
 	env.background_energy_multiplier = .92+.13*night
 	env.tonemap_exposure = clampf(_day_exposure_base,.79,1.03)*float(values.exposure)
-	env.glow_intensity = _day_glow_base*float(values.glow)
+	# Reuse the chosen glow pass and powered window/fixture materials; never
+	# force glow on a low profile or add hundreds of per-lot dynamic lights.
+	var urban_glow := 1.0+_brickell_weight*night*(.10 if _brickell_contact_profile >= 0 else .19)
+	env.glow_intensity = _day_glow_base*float(values.glow)*urban_glow
 	_night_key.basis = Basis.looking_at(-sun,Vector3.UP)
 	_night_key.light_color = values.key_color
 	_night_key.light_energy = values.key_energy

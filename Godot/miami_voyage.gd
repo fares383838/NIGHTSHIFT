@@ -25,19 +25,36 @@ var frame_rows: Array[Transform3D] = []
 var extra := PackedFloat32Array()
 var palm_kits := []
 const Catalog = preload("res://nightshift_city_catalog.gd")
-const SLAB_CAPACITY := 64
+const CityLayout = preload("res://miami_city_layout.gd")
+const CityStreets = preload("res://miami_city_streets.gd")
+const UnderRamp = preload("res://miami_under_ramp.gd")
+var city_streets := CityStreets.new()
+var under_ramp := UnderRamp.new()
+const Civic = preload("res://miami_civic_frontage.gd")
+var civic_frontage := Civic.new()
+var _civic_lots: Array[Vector4] = []
+var _city_compact := false
+var _city_layouts := {}
+var _city_tails := {}
+var _city_anchors := {}
+const SLAB_CAPACITY := 72
 var city_catalog := Catalog.new()
 var tower_slots := []
 var foundation_slots: Array[MultiMesh] = []
+var _foundation_nodes: Array[MultiMeshInstance3D] = []
 # One contiguous RenderServer upload per tile, shared with geometry QA.
 var foundation_buffers: Array[PackedFloat32Array] = []
 var palm_slots := []
 var signs := ["DOWNTOWN", "SOUTH BEACH", "I-95 NORTH", "AIRPORT"]
 var _safety_lens: ShaderMaterial
 var _safety_flash: ShaderMaterial
+var _city_mass_concrete: ShaderMaterial
+var _plain_foundation: Material
 
 func prepare(world) -> void:
 	super.prepare(world)
+	_city_compact = low
+	_mobile_view = int(world._night_profile) >= 0 or bool(world._mobile)
 	route = itinerary
 	city_catalog.prepare()
 	# The parent prepares the shared hotel meshes and palm pool.
@@ -73,13 +90,20 @@ func prepare(world) -> void:
 	extra.resize(27)
 	frame_rows.resize(27)
 	var masonry := StandardMaterial3D.new()
-	masonry.albedo_color = Color("#d6c6b3")
+	masonry.albedo_color = Color("#a8adaf")
 	masonry.roughness = .88
-	var street := StandardMaterial3D.new()
-	street.albedo_color = Color("#7d7880")
-	street.roughness = .84
+	_plain_foundation = masonry
+	var street := ShaderMaterial.new()
+	street.shader = preload("res://miami_city_ground.gdshader")
+	street.set_shader_parameter("surface_kind",3)
+	street.set_shader_parameter("surface_albedo",preload("res://assets/environment/miami/urban_ground/albedo.res"))
+	street.set_shader_parameter("surface_nrh",preload("res://assets/environment/miami/urban_ground/nrh.res"))
+	_city_mass_concrete = street.duplicate()
+	_city_mass_concrete.set_shader_parameter("route_aligned",false)
 	var sidewalk := ShaderMaterial.new()
 	sidewalk.shader = preload("res://miami_quay.gdshader")
+	sidewalk.set_shader_parameter("surface_albedo",preload("res://assets/environment/miami/urban_ground/albedo.res"))
+	sidewalk.set_shader_parameter("surface_nrh",preload("res://assets/environment/miami/urban_ground/nrh.res"))
 	for slot in tiles.size():
 		var tile := tiles[slot]
 		var strips: Array[MeshInstance3D] = []
@@ -146,9 +170,13 @@ func prepare(world) -> void:
 		var foundation := _batch(tile,shapes[0],SLAB_CAPACITY)
 		foundation.material_override = masonry
 		foundation_slots.append(foundation.multimesh)
+		_foundation_nodes.append(foundation)
 		var slabs := PackedFloat32Array()
 		slabs.resize(SLAB_CAPACITY*12)
 		foundation_buffers.append(slabs)
+		city_streets.prepare(tile)
+		under_ramp.prepare(tile)
+		civic_frontage.prepare(tile)
 	south_beach.prepare(tiles)
 	cache.clear()
 	last_cell = -100
@@ -324,6 +352,9 @@ func begin(seed_value: int, director: Callable = Callable(), budget: Performance
 	warm_item = 0
 	street_seed = seed_value
 	itinerary.reset(seed_value,director)
+	_city_layouts.clear()
+	_city_tails.clear()
+	_city_anchors.clear()
 	for tile in tiles:
 		tile.set_meta("index",-2147483648)
 	last_cell = -100
@@ -362,6 +393,8 @@ func _begin_slot(slot: int,index: int) -> void:
 	for deck: Deck in decks[slot]:
 		deck.visible = deck.mode==Deck.Surface.ROAD or (deck.mode==Deck.Surface.LAND and mode not in [B.BRIDGE,B.CITY]) or (deck.mode==Deck.Surface.LINING and mode==B.TUNNEL) or (deck.mode in [Deck.Surface.QUAY,Deck.Surface.RAMP] and mode==B.CITY)
 		if deck.visible:
+			if deck.mode==Deck.Surface.RAMP:
+				deck.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not _mobile_view else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			deck.fit(frame_rows,extra,(index-chapter.y)*Route.LENGTH,chapter.z*Route.LENGTH,mode==B.COAST)
 	var road: Deck = decks[slot][0]
 	road.set_instance_shader_parameter("entry_extra",extra[0])
@@ -418,43 +451,86 @@ func _previous_coast_index(index: int) -> int:
 		sector = itinerary.chapter(previous)
 	return previous
 
-## Absolute-index API. Does not read any other slot, mutable RNG or camera state.
-func building_order(index: int, frontage: bool) -> PackedInt32Array:
-	var sector := itinerary.chapter(index).x
-	if sector not in [B.COAST,B.CITY,B.PORT]:
-		return PackedInt32Array()
-	var previous := index-1
-	var ch := itinerary.chapter(previous)
-	while ch.x not in [B.COAST,B.CITY,B.PORT]:
-		previous = ch.y-1
-		ch = itinerary.chapter(previous)
-	return Catalog.order(street_seed,index,sector,previous,ch.x,frontage)
+func _prior_city_index(index: int) -> int:
+	index-=1
+	var chapter := itinerary.chapter(index)
+	while chapter.x not in [B.COAST,B.CITY,B.PORT]:
+		index=chapter.y-1
+		chapter=itinerary.chapter(index)
+	return index
 
-func _place_building(slot: int, lot: int, id: int, frontage: bool, sector: int,
+func _layout_anchors(index: int) -> Dictionary:
+	if not _city_anchors.has(index):
+		if _city_anchors.size() >= 32:
+			_city_anchors.erase(_city_anchors.keys()[0])
+		_city_anchors[index]=Catalog.anchors(street_seed,index,
+			CityLayout.geometry(street_seed,index,itinerary.chapter(index)))
+	return _city_anchors[index]
+
+## Absolute-index API. Does not read another slot, mutable RNG or camera state.
+func city_layout(index: int) -> Dictionary:
+	if _city_layouts.has(index):
+		return _city_layouts[index]
+	var chapter := itinerary.chapter(index)
+	var plan := CityLayout.geometry(street_seed,index,chapter)
+	plan.models = [PackedInt32Array(),PackedInt32Array()]
+	if chapter.x in [B.COAST,B.CITY,B.PORT]:
+		var previous := _prior_city_index(index)
+		var prior_sector := itinerary.chapter(previous).x
+		if chapter.x!=B.CITY and prior_sector!=B.CITY:
+			# Preserve the approved beach/dock lineup and RNG exactly.
+			plan.models=[Catalog.order(street_seed,index,chapter.x,previous,prior_sector,false),
+				Catalog.order(street_seed,index,chapter.x,previous,prior_sector,true)]
+		else:
+			var anchors := _layout_anchors(previous)
+			if not _city_tails.has(previous):
+				if _city_tails.size() >= 32:
+					_city_tails.erase(_city_tails.keys()[0])
+				_city_tails[previous]=Catalog.tail(street_seed,previous,
+					CityLayout.geometry(street_seed,previous,itinerary.chapter(previous)),
+					_layout_anchors(_prior_city_index(previous)))
+			plan.models=Catalog.assign_buildings(street_seed,index,plan,anchors,_city_tails[previous])
+	if _city_layouts.size() >= 32:
+		_city_layouts.erase(_city_layouts.keys()[0])
+	_city_layouts[index] = plan
+	return plan
+
+func building_order(index: int, frontage: bool) -> PackedInt32Array:
+	return city_layout(index).models[1 if frontage else 0]
+
+func _place_building(slot: int, lot: int, id: int, frontage: bool, site: Vector3, chapter: Vector3i, index: int,
 		rng: RandomNumberGenerator) -> Transform3D:
 	var node: MeshInstance3D = hotel_slots[slot][lot] if frontage else tower_slots[slot][lot]
 	var bounds := city_catalog.bounds[id]
 	var mesh := city_catalog.meshes[id]
 	if node.mesh != mesh:
 		node.mesh = mesh
-	var cell := Route.LENGTH / Catalog.LOTS
+	var sector := chapter.x
 	# Protected lot envelopes leave room for both jitter and the inside of a
 	# bend. Center the *bounds*, not the asset origin (some lobbies are offset).
-	var width := minf(rng.randf_range(.94,1.10), (32.0 if frontage else 29.0) / bounds.size.x)
+	var width := minf(rng.randf_range(.94,1.08 if sector==B.CITY else 1.10),site.y/bounds.size.x)
 	var depth := rng.randf_range(.94,1.04)
 	var height := rng.randf_range(.93,1.09) if frontage else rng.randf_range(.87,1.13)
-	var along := (lot+.5)*cell + rng.randf_range(-2.2,2.2)
+	var along := site.x
+	if sector == B.CITY:
+		var reveal := CityLayout.height_envelope(chapter,index,along)
+		height *= lerpf(.61 if Catalog.HIGH_RISE.has(id) else .91,1.0,reveal)
+	else:
+		rng.randf_range(-2.2,2.2) # Station jitter is stored in the plan.
 	# Setback is measured from the NEAREST facade, not the building pivot.
 	# City: clear both ramp edges; port: preserve the cranes/stacking yard;
 	# Ocean Drive: the east paved walk starts at 24 m, the beach is west.
 	var near_edge := 28.0 if frontage else 76.0
 	if sector==B.CITY:
-		near_edge = 49.0 if frontage else 18.0
+		near_edge = 52.3 if frontage else 19.25
 	elif sector==B.PORT:
 		near_edge = 29.0 if frontage else 141.0
 	near_edge += rng.randf_range(0.0,3.0 if frontage else 7.0)
 	var side := -1.0 if sector==B.CITY and not frontage else 1.0
 	var x := side*(near_edge+bounds.size.z*depth*.5)
+	if sector==B.CITY and frontage:
+		var station_half := bounds.size.x*width*.5+1.05
+		_civic_lots.append(Vector4(near_edge-.94,near_edge+bounds.size.z*depth+.94,along-station_half,along+station_half))
 	var facing := -side*PI*.5*city_catalog.fronts[id]
 	var frame := _warp(Transform3D(Basis(Vector3.UP,facing),
 		Vector3(x,Deck.CITY_GRADE+.32,-along)))
@@ -483,25 +559,40 @@ func foundation_transform(slot: int, piece: int) -> Transform3D:
 	return Transform3D(Basis(Vector3(d[j],d[j+4],d[j+8]),Vector3(d[j+1],d[j+5],d[j+9]),
 		Vector3(d[j+2],d[j+6],d[j+10])),Vector3(d[j+3],d[j+7],d[j+11]))
 
-func _dress_city(slot: int,index: int,chapter: Vector3i) -> void:
+func _dress_city(slot: int,index: int,chapter: Vector3i,plan: Dictionary) -> void:
 	var ground := foundation_slots[slot]
+	var footing := _foundation_nodes[slot]
+	var surface: Material = _city_mass_concrete if chapter.x==B.CITY else _plain_foundation
+	if footing.material_override!=surface:
+		footing.material_override=surface
 	var data := foundation_buffers[slot]
 	ground.visible_instance_count = 0
-	if chapter.x not in [B.COAST,B.CITY,B.PORT]:
-		for row: Array in [hotel_slots[slot],tower_slots[slot]]:
-			for node: MeshInstance3D in row:
+	var urban := chapter.x in [B.COAST,B.CITY,B.PORT]
+	var pieces := 0
+	_civic_lots.clear()
+	for frontage: bool in [false,true]:
+		var row := 1 if frontage else 0
+		var order: PackedInt32Array = plan.models[row]
+		var nodes: Array = hotel_slots[slot] if frontage else tower_slots[slot]
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash(Vector3i(street_seed,index,0x4c54 if frontage else 0x5044))
+		for lot in Catalog.LOTS:
+			var node: MeshInstance3D = nodes[lot]
+			if lot < order.size():
+				var site: Vector3 = plan.rows[row][lot]
+				_pack_slab(data,pieces,_place_building(slot,lot,order[lot],frontage,site,chapter,index,rng))
+			else:
 				node.hide()
 				node.transform = Transform3D.IDENTITY
 				node.mesh = null
-		return
-	var pieces := 0
-	for frontage: bool in [false,true]:
-		var order := building_order(index,frontage)
-		var rng := RandomNumberGenerator.new()
-		rng.seed = hash(Vector3i(street_seed,index,0x4c54 if frontage else 0x5044))
-		for lot in order.size():
-			_pack_slab(data,pieces,_place_building(slot,lot,order[lot],frontage,chapter.x,rng))
+				# Keep the stable foundation index per pooled lot. An unused
+				# instance sits below the deck, well outside any surface.
+				if urban:
+					_pack_slab(data,pieces,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*.001),
+						Vector3(0.0,-32.0,0.0)))
 			pieces+=1
+	if not urban:
+		return
 	if chapter.x==B.CITY:
 		# Close the two exposed ends of the quays where a different shoreline begins.
 		if index==chapter.y or index==chapter.y+chapter.z-1:
@@ -521,11 +612,21 @@ func _dress_city(slot: int,index: int,chapter: Vector3i) -> void:
 				_pack_slab(data,pieces,barrier.scaled_local(Vector3(.24,.76,10.06)))
 				pieces+=1
 			if row%4==2 and edge_distance>120:
-				var cross_section := Deck.ramp_section(station,length)
+				var local_at := (row+.5)*10.0
+				for crossing: Vector3 in plan.streets:
+					var guard := crossing.y*.5+1.65
+					if crossing.z > .5 and absf(local_at-crossing.x) < guard:
+						local_at = crossing.x + (guard if local_at >= crossing.x else -guard)
+				var cross_section := Deck.ramp_section(start+local_at,length)
 				var top := cross_section.y-.53
 				var bottom := Deck.CITY_GRADE-.65
-				var pier := _warp(Transform3D(Basis.IDENTITY,Vector3(cross_section.x,(top+bottom)*.5,-(row+.5)*10)))
+				var pier := _warp(Transform3D(Basis.IDENTITY,Vector3(cross_section.x,(top+bottom)*.5,-local_at)))
 				_pack_slab(data,pieces,pier.scaled_local(Vector3(2.15,top-bottom,2.0)))
+				pieces+=1
+				var plinth := _warp(Transform3D(Basis.IDENTITY, Vector3(cross_section.x,Deck.CITY_GRADE+.115,-local_at)))
+				_pack_slab(data,pieces,plinth.scaled_local(Vector3(3.12,.52,3.02)))
+				pieces+=1
+				_pack_slab(data,pieces,plinth.translated_local(Vector3.UP*.30).scaled_local(Vector3(2.55,.14,2.44)))
 				pieces+=1
 	ground.buffer = data
 	ground.visible_instance_count = pieces
@@ -553,7 +654,19 @@ func _finish_slot(slot: int,index: int) -> void:
 		for node: MultiMeshInstance3D in palm_slots[slot]:
 			node.hide()
 			node.multimesh.visible_instance_count = 0
-	_dress_city(slot,index,chapter)
+	var plan := city_layout(index)
+	_dress_city(slot,index,chapter,plan)
+	var driveway_links: Array[Vector3]=[]
+	if mode==B.CITY:
+		civic_frontage.fit(slot,street_seed,index,plan.streets,_civic_lots,_warp,_mobile_view,plan.plazas)
+		driveway_links = civic_frontage.slots[slot].plan.driveways
+		under_ramp.fit(slot,index,plan.streets,_warp,(index-chapter.y)*Route.LENGTH,
+			chapter.z*Route.LENGTH,_mobile_view)
+		civic_frontage.fit_path_lighting(slot,under_ramp.slots[slot].plan.marker,_warp)
+	else:
+		under_ramp.hide(slot)
+		civic_frontage.hide(slot)
+	city_streets.fit(plan.streets,plan.plazas,slot,index,_warp,_city_compact,driveway_links)
 	south_beach.fit(slot,index,coast_layout(index),_warp,
 		(index-chapter.y)*Route.LENGTH,chapter.z*Route.LENGTH,decks[slot][Deck.Surface.LAND])
 	var next := itinerary.chapter(chapter.y+chapter.z)
@@ -636,9 +749,28 @@ func advance(station: float,budget: PerformanceManager=null) -> void:
 		tile.show()
 
 
+func set_night_factor(factor: float) -> void:
+	super.set_night_factor(factor)
+	civic_frontage.set_night_factor(factor)
+
+
 func set_mobile_material(enabled: bool) -> void:
 	super.set_mobile_material(enabled)
+	var compact := enabled and low
+	if compact != _city_compact:
+		_city_compact = compact
+		# Optional paint/prop density is applied consistently to cold and
+		# recycled tiles. Topology, foundations and route seed do not change.
+		for tile in tiles:
+			var loaded := int(tile.get_meta("index",-2147483648))
+			if loaded != -2147483648 and itinerary.chapter(loaded).x == B.CITY:
+				tile.set_meta("index",-2147483648)
+		warm_index = -2147483648
 	south_beach.set_mobile(enabled,low)
+	under_ramp.set_mobile(enabled)
+	civic_frontage.set_mobile(enabled)
+	for strip_list: Array in decks:
+		strip_list[Deck.Surface.RAMP].cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if enabled else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	# Pool size is fixed regardless of quality. Short facades disappear in
 	# the near field; tall landmarks remain legible down the boulevard.
 	for slot in tower_slots.size():

@@ -42,8 +42,12 @@ func setup(type: int, material: Material) -> void:
 			_base_widths = PackedFloat32Array([OLD_WEST_X,-24,-10,-6.15,-6.15,19.55,19.55,24,280])
 			_base_heights = PackedFloat32Array([-7,-1.65,-1.45,-1.45,-.04,-.04,-.92,-.84,-.84])
 		Surface.QUAY:
-			_base_widths = PackedFloat32Array([-128,-128,-11,-11,-6.15,EDGE,21,21,144,144])
-			_base_heights = PackedFloat32Array([-12,CITY_GRADE,CITY_GRADE,-.16,-.16,-.16,-.16,CITY_GRADE,CITY_GRADE,-12])
+			# Shared 260 m cross-section. The driving surface is still a
+			# separate strip. Only the non-driveable shoulders rise by 13 cm.
+			# Keep the entire buildable shelf flat; shape the far shore as a
+			# coping, seawall and wave toe, down below the actual tide plane.
+			_base_widths = PackedFloat32Array([-129.05, -128.78, -128.32, -128.04, -127.6, -127.1, -126.45, -121.4, -11.25, -11.25, -6.15, -6.15, 19.55, 19.55, 21.1, 21.1, 138.5, 141.85, 142.75, 143.4, 143.82, 144.12, 144.52, 145.05])
+			_base_heights = PackedFloat32Array([-11.0, -4.34, -3.78, -0.22, -0.18, -0.22, -0.84, -0.84, -0.84, 0.13, 0.13, 0.0, 0.0, 0.13, 0.13, -0.84, -0.84, -0.84, -0.23, -0.18, -0.22, -3.78, -4.34, -11.0])
 		Surface.RAMP:
 			# Section in half-widths, from the left soffit to the right soffit.
 			_base_widths = PackedFloat32Array([-1,-1,-.94,.94,1,1,-1])
@@ -53,7 +57,7 @@ func setup(type: int, material: Material) -> void:
 			_base_widths = PackedFloat32Array([-7.4,-7.4,-6.5,-4.4,-.5,6.7,13.9,17.8,19.9,20.8,20.8])
 			_base_heights = PackedFloat32Array([-.6,4.4,6.9,8.8,10.2,10.8,10.2,8.8,6.9,4.4,-.6])
 	_base_vertices.resize((STRIPS+1)*_base_widths.size())
-	_base_mesh = _make_strip(_base_widths,_base_heights,_base_vertices,material,4)
+	_base_mesh = _make_strip(_base_widths,_base_heights,_base_vertices,material,11 if mode==Surface.QUAY else 4)
 	if mode==Surface.LAND:
 		# Two static buffer layouts in a LAND slot. Non-COAST keeps the old
 		# points/triangles/material exactly, including its original shores.

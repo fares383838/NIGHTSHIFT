@@ -1,8 +1,7 @@
 extends RefCounted
 
-const GOLF_EYE := Vector3(0.35, 1.235, -0.14)
+const GOLF_EYE := Vector3(0.35, 1.180, -0.228)
 const GOLF_WHEEL := Vector3(0.352, 0.880, 0.286)
-const HANDS = preload("res://driver_hands.gd")
 const WHEEL_LOCK := TAU * 1.25
 const C205Cluster = preload("res://c205_cluster.gd")
 const CLUSTER = preload("res://cockpit_cluster.gd")
@@ -40,7 +39,6 @@ var _wheel_rest: Basis
 var _wheel_angle := 0.0
 var _previous_wheel_angle := 0.0
 var _wheel_velocity := 0.0
-var _driver: Node3D
 var _windows: Array[Dictionary] = []
 var _c205_cluster: C205Cluster
 var _cluster: Control
@@ -92,12 +90,6 @@ func _init(model: Node3D, body: Node3D, car_info: Dictionary) -> void:
 	_wheel_rest = _wheel.basis
 	for node in _model.find_children("*SK_Body_Bones_101*", "MeshInstance3D", true, false):
 		node.reparent(_wheel, true)
-	_driver = HANDS.new()
-	_driver.name = "DriverArms"
-	_body.add_child(_driver)
-	_driver.position = Vector3(GOLF_EYE.x, 0.68, 0.0) - _body_origin
-	_driver.build()
-	_driver.hide()
 	for node in _model.find_children("*glass1*", "MeshInstance3D", true, false):
 		var part := node as MeshInstance3D
 		for surface in range(part.mesh.get_surface_count()):
@@ -206,8 +198,6 @@ func set_active(active: bool) -> void:
 	_inside = active
 	if _c205_cluster:
 		_c205_cluster.visible = active
-	if _driver:
-		_driver.visible = active
 	for window in _windows:
 		window.mesh.set_surface_override_material(window.surface, window.inside if active else window.outside)
 	if _cluster_screen:
@@ -281,9 +271,6 @@ func pose_steering(interpolation: float) -> void:
 		return
 	var angle := lerpf(_previous_wheel_angle, _wheel_angle, interpolation)
 	_wheel.basis = _wheel_rest * Basis(Vector3.BACK, angle)
-	if _inside:
-		var wheel_mount := Transform3D(_wheel_rest, _wheel.position - _driver.position)
-		_driver.update_pose(wheel_mount, angle)
 
 
 func reset() -> void:
@@ -296,7 +283,7 @@ func reset() -> void:
 
 func place_camera(view: Camera3D, speed: float) -> void:
 	var frame := _model.global_basis.orthonormalized()
-	var pitch := _body.rotation.x * 0.42 + deg_to_rad(6.0 if _has_interior else 3.0)
+	var pitch := _body.rotation.x * 0.42 + deg_to_rad(8.0 if _has_interior else 3.0)
 	var roll := _body.rotation.z * 0.32
 	var head_basis := frame * Basis.from_euler(Vector3(pitch, 0.0, roll))
 	view.global_transform = Transform3D(head_basis * Basis(Vector3.UP, PI),

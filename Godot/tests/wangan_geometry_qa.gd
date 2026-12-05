@@ -13,7 +13,7 @@ func _check(ok: bool, detail: String) -> void:
 	if not ok and not failures.has(detail):
 		failures.append(detail)
 
-func _geometry(pool: Pool) -> void:
+func _geometry(pool: Pool) -> bool:
 	var worst := 0.0
 	var seam := 0.0
 	var bank_jump := 0.0
@@ -39,20 +39,47 @@ func _geometry(pool: Pool) -> void:
 	print("WANGAN_GEOMETRY min_radius_m=%.1f max_join_mm=%.2f bank_step=%.6f" % [1.0 / worst, seam * 1000.0, bank_jump])
 	var violations := 0
 	var tested := 0
+	var triangles := 0
+	_check(not pool._library.is_empty(), "No baked highway geometry was loaded")
 	for index in pool._library.size():
 		var mesh := pool._library[index]
 		var kind := index / Route.Section.size()
 		var section := index % Route.Section.size()
 		for surface in mesh.get_surface_count():
-			var arrays := mesh.surface_get_arrays(surface)
-			var vertex: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			var material := mesh.surface_get_material(surface)
 			if material in [pool._materials[Pool.Surface.ROAD], pool._materials[Pool.Surface.GROUND]]:
 				continue
-			for i in range(0, vertex.size(), 3):
-				var center := (vertex[i] + vertex[i+1] + vertex[i+2]) / 3.0
-				for point: Vector3 in [vertex[i], vertex[i+1], vertex[i+2], center]:
-					if point.y < -1.9 or point.y > 7.4 or point.x < -8.5 or point.x > 35.0:
+			var label := "Road template %d surface %d" % [index, surface]
+			var arrays := mesh.surface_get_arrays(surface)
+			if arrays.size() != Mesh.ARRAY_MAX or not arrays[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+				_check(false, label + " has no vertices")
+				continue
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var indices := PackedInt32Array()
+			if arrays[Mesh.ARRAY_INDEX] != null:
+				if not arrays[Mesh.ARRAY_INDEX] is PackedInt32Array:
+					_check(false, label + " has an invalid index buffer")
+					continue
+				indices = arrays[Mesh.ARRAY_INDEX]
+			var indexed := not indices.is_empty()
+			var count := indices.size() if indexed else vertices.size()
+			if mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES or count == 0 or count % 3 != 0:
+				_check(false, label + " is not a complete triangle list")
+				continue
+			for i in range(0, count, 3):
+				var i0 := indices[i] if indexed else i
+				var i1 := indices[i + 1] if indexed else i + 1
+				var i2 := indices[i + 2] if indexed else i + 2
+				if mini(i0, mini(i1, i2)) < 0 or maxi(i0, maxi(i1, i2)) >= vertices.size():
+					_check(false, label + " contains a triangle index outside its vertex buffer")
+					continue
+				var a := vertices[i0]
+				var b := vertices[i1]
+				var c := vertices[i2]
+				var center := (a + b + c) / 3.0
+				triangles += 1
+				for point: Vector3 in [a, b, c, center]:
+					if point.y < -1.9 or point.y > 7.4 or point.x < -32.0 or point.x > 52.0:
 						continue
 					var s := clampf(-point.z, 0.0, Route.LENGTH)
 					var f := Route.local_frame(kind, section, s)
@@ -64,13 +91,17 @@ func _geometry(pool: Pool) -> void:
 					tested += 1
 					if ((lane > -5.21 and lane < 5.21) or (lane > 8.19 and lane < 18.61)) and height > 0.04 and height < Pool.CLEAR_HEIGHT:
 						violations += 1
-						if violations == 1:
-							print("ROAD_INTRUSION kind=", kind, " section=", section, " lane=", lane, " height=", height)
+						if violations <= 6:
+							print("ROAD_INTRUSION kind=", kind, " section=", section, " surface=", pool._materials.find(material),
+								" station=", s, " lane=", lane, " height=", height)
 	_check(violations == 0, "Vegetation, gantry or structure overlaps the drive envelope")
-	print("WANGAN_PROPS clearance_samples=", tested, " intrusions=", violations)
+	_check(triangles > 0 and tested > 0, "No highway footprint samples were audited")
+	print("WANGAN_PROPS triangles=", triangles, " clearance_samples=", tested, " intrusions=", violations)
+	return true
 
 
-func _drive(game) -> void:
+
+func _drive(game) -> bool:
 	var control_phase := 0.0
 	var peak := 0.0
 	var min_after_ramp := INF
@@ -109,6 +140,7 @@ func _drive(game) -> void:
 	_check(contacts == 0 and lane_error < 1.50 and min_after_ramp > 70.0, "The high-speed car clips roadside props or loses momentum")
 	print("WANGAN_DRIVE km=%.3f peak_kmh=%.1f min_after_start_kmh=%.1f max_lateral_error_m=%.2f rail_contacts=%d" %
 		[travelled / 1000.0, peak * 3.6, min_after_ramp * 3.6, lane_error, contacts])
+	return true
 
 
 func _run() -> void:
@@ -122,10 +154,13 @@ func _run() -> void:
 	game.pursuit_enabled = false
 	game._route_rng.seed = 3196
 	game._start()
-	_geometry(game.world.segment_pool)
-	game.lateral = -game.LANE
-	game._reset_dynamics(82.0)
-	_drive(game)
+	var pool: Pool = game.world.segment_pool
+	_check(pool != null, "Wangan race did not instantiate the road pool")
+	if pool:
+		_check(_geometry(pool), "Geometry audit did not finish")
+		game.lateral = -game.LANE
+		game._reset_dynamics(82.0)
+		_check(_drive(game), "High-speed drive did not finish")
 	for failure in failures:
 		push_error(failure)
 	print("WANGAN_GEOMETRY_QA_OK" if failures.is_empty() else "WANGAN_GEOMETRY_QA_FAILED")

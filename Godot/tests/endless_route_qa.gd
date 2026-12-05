@@ -22,6 +22,8 @@ func _run() -> void:
 	game.set_process(false)
 	game.set_physics_process(false)
 	var world = game.world
+	game.lobby_background.set_active(false)
+	world.select_route(false)
 	var fixed_point: Vector3 = world.point_at(1456.7, 3.5)
 	var fixed_length: float = world.route_length
 	var fixed_key := game._record_key()
@@ -119,10 +121,11 @@ func _run() -> void:
 	expect(disk.load(Game.SAVE_PATH) == OK, "Session persisted")
 	expect(disk.get_value("times",fixed_key) == 117.26 and disk.get_value("scores",fixed_key) == 711, "Fixed records retained")
 	expect(disk.get_value(game.progression.SECTION,"runs",0) == 1, "Exactly one settlement")
-	expect(not world.endless and world.route_length == fixed_length and world.point_at(1456.7,3.5) == fixed_point, "Original Wangan restored")
+	expect(world.endless and game.lobby_background._rolling != null, "Home previews actual Wangan Endless")
 	game._lan_driving = true
 	game._start()
 	expect(not world.endless and not game.traffic_enabled and not game.progression.is_active(), "LAN always loads fixed Wangan")
+	expect(world.route_length == fixed_length and world.point_at(1456.7,3.5) == fixed_point, "Original fixed Wangan restored when launched")
 	for message in failures:
 		push_error(message)
 	print("ENDLESS_QA_OK" if failures.is_empty() else "ENDLESS_QA_FAILED", " km=2600 slots=", slots.size(), " join_m=",max_join," angle_rad=",max_heading," npc_station=",driven_to," npc_offset=",worst_deviation)

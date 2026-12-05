@@ -76,6 +76,7 @@ var _miami_fixed: Miami
 var _miami_voyage: Voyage
 var _miami_pool: Miami
 var _wangan_pool: SegmentPool
+var _wangan_tokyo: Node3D
 var _home_environment: Environment
 var _sun_basis: Basis
 var _sun_shadow_splits := Vector3(.1,.2,.5)
@@ -127,6 +128,10 @@ func select_route(infinite: bool, session_seed: int = 0, director: Callable = Ca
 			_wangan_pool = SegmentPool.new()
 			add_child(_wangan_pool)
 			_wangan_pool.prepare(self)
+			if ResourceLoader.exists("res://wangan_tokyo_scenery.gd"):
+				_wangan_tokyo = load("res://wangan_tokyo_scenery.gd").new()
+				_wangan_pool.add_child(_wangan_tokyo)
+				_wangan_tokyo.call("build",self)
 		segment_pool = _miami_pool if miami else _wangan_pool
 		segment_pool.enable_near_lighting(_pc_ultra)
 		segment_pool.begin(session_seed,director,budget)
@@ -145,7 +150,8 @@ func select_route(infinite: bool, session_seed: int = 0, director: Callable = Ca
 	if map_changed and _night_environment:
 		_night_environment.environment = _home_environment.duplicate() if miami else _home_environment
 		_night_key.basis = _sun_basis
-	if was_streamed or map_changed:
+	# First Home lease can leave the fixed Wangan map without changing its id.
+	if was_streamed or map_changed or (infinite and not florida):
 		if not _profile_options.is_empty():
 			apply_night_profile(_profile_options)
 
@@ -157,6 +163,11 @@ func road_edge(at: float, side: float) -> float:
 func stream_at(local_station: float) -> void:
 	var absolute_at := station_origin + local_station
 	segment_pool.advance(absolute_at, endless_budget)
+	if endless and not miami and is_instance_valid(_wangan_tokyo):
+		_wangan_tokyo.call("sync",segment_pool.route,absolute_at,_mobile or _night_profile >= 0)
+		var skyline = _wangan_tokyo._detail_pack
+		_wangan_pool.set_street_glow(skyline.street_glow_pose,skyline.street_glow_tint,
+			skyline.street_glow_pose_secondary,skyline.street_glow_tint_secondary)
 	if endless and miami:
 		_brickell_at = absolute_at
 		_update_brickell_look()
@@ -229,6 +240,7 @@ var _day_active := false
 var _day_state: Dictionary = {}
 var _day_sky: Sky
 var _legacy_day_sky: Sky
+var _wangan_day_sky: Sky
 var _day_water: ShaderMaterial
 var _day_lamp_power := -1.0
 var _day_glow_base := 0.18
@@ -382,6 +394,10 @@ func set_tail_reflections(hero: Node3D, braking: bool, traffic_pose: Vector4) ->
 	mat.set_shader_parameter("rear_pose", tail_pose(hero))
 	mat.set_shader_parameter("brake_gain", 2.35 if braking else 0.82*power)
 	mat.set_shader_parameter("traffic_pose", traffic_pose if power > .01 else Vector4.ZERO)
+	if endless and is_instance_valid(_wangan_pool) and _night_profile < 0:
+		_wangan_pool._asphalt.set_shader_parameter("rear_pose",tail_pose(hero))
+		_wangan_pool._asphalt.set_shader_parameter("traffic_pose",traffic_pose if power > .01 else Vector4.ZERO)
+		_wangan_pool._asphalt.set_shader_parameter("brake_gain",2.35 if braking else 0.82*power)
 
 static func tail_pose(car: Node3D) -> Vector4:
 	var forward := car.transform.basis.z
@@ -447,6 +463,19 @@ func update_visuals(station: float, speed: float, running: bool, cockpit: bool) 
 		_speed_post.update_speed(speed, running and is_visible_in_tree(), cockpit, _pc_ultra)
 
 func _position_pc_probes(station: float) -> void:
+	if endless and not miami:
+		# One lower-frequency static cube, never both probes at a tile seam.
+		# Analytic wet glints + screen reflections cover nearby traffic, and
+		# the energy-controlled sky fills the rest without another cube.
+		var absolute := station + station_origin
+		var cell := floori(absolute / 520.0)
+		var primary := _pc_probes[0]
+		var open_air: bool = segment_pool.tunnel_acoustics(absolute) < 0.18
+		primary.visible = open_air
+		if open_air and _pc_capture_cells[0]!=cell:
+			primary.position=point_at(cell*520.0+235.0-station_origin,6.7)+Vector3.UP*8.0
+			_pc_capture_cells[0]=cell
+		return
 	# Overlapping capture volumes stay still until the car reaches the next cell.
 	# Capture from above the median to avoid placing the camera inside the Golf.
 	const SPACING := 128.0
@@ -669,9 +698,13 @@ func apply_night_profile(options: Dictionary) -> void:
 			probe.update_mode = ReflectionProbe.UPDATE_ONCE
 			add_child(probe)
 			_pc_probes.append(probe)
-	for probe in _pc_probes:
-		probe.visible = _pc_ultra and not is_miami_endless
-		probe.intensity = 0.30 if miami else 0.46
+	for i in _pc_probes.size():
+		var probe := _pc_probes[i]
+		var streaming_wangan := endless and not miami
+		probe.visible = _pc_ultra and not is_miami_endless and (not streaming_wangan or i==0)
+		probe.size = Vector3(218,64,580) if streaming_wangan else Vector3(260,68,260)
+		probe.max_distance = 620.0 if streaming_wangan else 1400.0
+		probe.intensity = .30 if miami else (.33 if streaming_wangan else .46)
 		# The ocean reflects the open sky across its whole surface.
 		probe.reflection_mask = (0xfffff ^ Miami.SEA_LAYER) if miami else 0xfffff
 	_pc_capture_cells.fill(-1)
@@ -689,6 +722,8 @@ func apply_night_profile(options: Dictionary) -> void:
 	_night_key.directional_shadow_split_3 = _sun_shadow_splits.z
 	_night_key.directional_shadow_fade_start = _sun_shadow_fade
 	Quality.apply(_night_environment.environment,_night_key,options)
+	if not miami and endless:
+		Quality.apply_wangan_canyon(_night_environment.environment,_night_key,options)
 	if miami:
 		var env := _night_environment.environment
 		if not _miami_sky:
@@ -720,6 +755,13 @@ func apply_night_profile(options: Dictionary) -> void:
 		env.fog_depth_begin = 150.0
 		env.fog_depth_end = 1460.0 if mobile else 2350.0
 		env.volumetric_fog_enabled = _pc_ultra and env.fog_enabled
+		if endless:
+			Quality.apply_miami_distance_shadows(_night_key,options,mobile)
+			env.fog_depth_begin = 184.0 if mobile else 280.0
+			env.fog_depth_end = 690.0 if mobile else 1290.0
+			env.fog_depth_curve = 1.25
+			env.fog_density = .47 if mobile else .44
+			env.ssr_max_steps = 64 if _pc_ultra else env.ssr_max_steps
 		env.volumetric_fog_density = 0.00024
 		env.volumetric_fog_albedo = Color("#e3bfce")
 		_night_key.basis = Basis.looking_at(Vector3(.42,-.104,.902),Vector3.UP)
@@ -876,8 +918,13 @@ func _setup_day_resources() -> void:
 			for uniform: StringName in [&"daylight",&"twilight",&"nightfall",&"dawn_mix",&"sun_dir",&"moon_dir"]:
 				sky_mat.set_shader_parameter(uniform,null)
 		env.sky = _day_sky
+	elif endless:
+		if not _wangan_day_sky:
+			_wangan_day_sky = _cycle_sky(preload("res://nightshift_global_sky_legacy.gdshader"))
+			(_wangan_day_sky.sky_material as ShaderMaterial).set_shader_parameter("tokyo_canyon",true)
+		env.sky = _wangan_day_sky
 	else:
-		# Keep the deployed day/night sky outside this Miami Endless preview.
+		# Keep the deployed day/night sky outside the infinite routes.
 		if not _legacy_day_sky:
 			_legacy_day_sky = _cycle_sky(preload("res://nightshift_global_sky_legacy.gdshader"))
 		env.sky = _legacy_day_sky
@@ -906,6 +953,8 @@ func set_day_night_active(enabled: bool) -> void:
 	if not is_instance_valid(_night_environment):
 		return
 	_day_active = enabled
+	if not enabled:
+		RenderingServer.global_shader_parameter_set(&"nightshift_wangan_weather",Vector3.ZERO)
 	if enabled:
 		_setup_day_resources()
 		return
@@ -985,7 +1034,42 @@ func apply_day_night(values: Dictionary, force := false) -> void:
 		_day_water.set_shader_parameter("dawn_mix",sky_weights.w)
 		_day_water.set_shader_parameter("sun_dir",sun)
 		_day_water.set_shader_parameter("moon_dir",moon)
+	var weather: Dictionary = values.get("weather",{})
+	if not miami and endless:
+		_apply_wangan_weather(env,weather,night)
+		if not weather.is_empty():
+			lamp = maxf(lamp,float(weather.cloud)*0.45)
+	else:
+		RenderingServer.global_shader_parameter_set(&"nightshift_wangan_weather",Vector3.ZERO)
 	_set_open_air_lamps(lamp,force)
+
+func _apply_wangan_weather(env: Environment, state: Dictionary, night: float = 0.0) -> void:
+	# Atmosphere follows the authoritative sample; the menu has a dry night.
+	var cloud := float(state.get("cloud",0.0))
+	var rain := float(state.get("rain",0.0))
+	var wet := float(state.get("wetness",0.0))
+	var flash := float(state.get("flash",0.0))
+	RenderingServer.global_shader_parameter_set(&"nightshift_wangan_weather",Vector3(cloud,rain,flash))
+	_night_key.light_energy *= lerpf(1.0,0.53,cloud)
+	_night_rim.light_energy += flash*0.62
+	_night_rim.visible = _night_rim.light_energy > .01
+	env.ambient_light_color = env.ambient_light_color.lerp(Color("#99aacb"),cloud*0.42)
+	env.ambient_light_energy *= lerpf(1.0,0.87,cloud) * lerpf(1.0,0.84,night)
+	env.fog_light_color = env.fog_light_color.lerp(Color("#263452"),night*0.36)
+	env.fog_light_color = env.fog_light_color.lerp(Color("#5d6e8d"),rain*0.52)
+	env.fog_light_energy *= lerpf(1.0,0.75,rain)
+	# Roll off the very last scenery layer, not the clear driving sightline.
+	var profile_mobile := _mobile or _night_profile>=0
+	var haze := cloud*.46+rain*.54
+	env.fog_depth_begin = lerpf(198.0,152.0,haze) if profile_mobile else lerpf(297.0,220.0,haze)
+	env.fog_depth_end = lerpf(704.0,602.0,haze) if profile_mobile else lerpf(1320.0,1120.0,haze)
+	env.fog_density = lerpf(.50,.68,haze)
+	env.fog_depth_curve = lerpf(1.19,1.05,night)
+	if is_instance_valid(_wangan_pool):
+		_wangan_pool._asphalt.set_shader_parameter("storm_film",wet)
+		_wangan_pool._asphalt.set_shader_parameter("rain_ripples",rain)
+	_wet_infinite.set_shader_parameter("storm_film",wet)
+
 
 func _update_miami_radiance(phase: float, sky_weights: Vector4, sun: Vector3, moon: Vector3) -> void:
 	var index := posmod(floori(phase*MIAMI_SKY_SAMPLE_COUNT),MIAMI_SKY_SAMPLE_COUNT)
@@ -1029,6 +1113,8 @@ func _set_open_air_lamps(power: float, force: bool) -> void:
 	if not force and is_equal_approx(quantized,_day_lamp_power):
 		return
 	_day_lamp_power = quantized
+	if not miami and endless and is_instance_valid(_wangan_tokyo) and is_instance_valid(_wangan_tokyo._detail_pack):
+		_wangan_tokyo._detail_pack.set_twilight_power(quantized)
 	for light in _fixed_lights:
 		if light.get_meta("nightshift_open_air_lamp",false):
 			light.light_energy = float(light.get_meta("nightshift_nominal_energy",1.0))*quantized

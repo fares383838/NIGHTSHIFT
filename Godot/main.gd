@@ -24,6 +24,8 @@ const NEAR_REARM_TIME := 0.24
 const NEAR_FOV_LIFE := 0.40
 const NearMissAudio = preload("res://near_miss_audio.gd")
 const DayNightManager = preload("res://day_night_manager.gd")
+const WanganWeather = preload("res://wangan_weather.gd")
+const WanganWeatherFX = preload("res://wangan_weather_fx.gd")
 const DriverProgress = preload("res://driver_progress.gd")
 const Pursuit = preload("res://pursuit.gd")
 const PURSUIT_FLASH_COLORS := [Color("#2e70ff"), Color("#ff223e")]
@@ -174,6 +176,9 @@ var opposing_traffic: Array[Dictionary] = []
 var score := RiskScore.new()
 var day_night := DayNightManager.new()
 var _day_clock_live := false
+var wangan_weather := WanganWeather.new()
+var wangan_weather_state: Dictionary = {}
+var _wangan_weather_fx: Node3D
 var _day_frame_delay := 0.0
 var _day_last_serial_power := -1.0
 var near_miss_audio: Node
@@ -363,7 +368,7 @@ func _ready() -> void:
 	RenderQuality.apply_display(get_window(), _active_graphics())
 	_apply_graphics_profile()
 	get_window().size_changed.connect(func() -> void:
-		RenderQuality.apply_viewport(get_viewport(), _active_graphics(), _miami_race_visibility())
+		_apply_route_viewport(_active_graphics())
 		_miami_resolution.forget()
 	)
 	_make_contact_shadow()
@@ -578,7 +583,8 @@ func _process(dt: float) -> void:
 			mobile_profile<0 and world.miami and state in ["intro","running"] and int(graphics_options.get("high_end",0))>0)
 	var layer_tail := mobile_profile >= 0
 	if not layer_tail:
-		layer_tail = world.wants_miami_vehicle_reflections()
+		layer_tail = world.wants_miami_vehicle_reflections() or (
+			not world.miami and world.endless and float(wangan_weather_state.get("wetness",0.0)) > 0.10)
 	if layer_tail and state in ["intro","running","finished"]:
 		var nearest := 85.0
 		var lamp_pose := Vector4.ZERO
@@ -592,6 +598,7 @@ func _process(dt: float) -> void:
 	if state!="menu":
 		world.update_visuals(station, speed, state == "running", camera_mode == CAMERA_COCKPIT and not looking_back)
 	impact = move_toward(impact, 0.0, dt * 1.9)
+	_update_wangan_weather_fx(dt)
 	_audio_frame(dt)
 
 
@@ -768,6 +775,22 @@ func _sync_brake_input() -> void:
 
 func _control(action: String) -> bool:
 	return bool(keyboard.get(action, false)) or bool(held.get(action, false)) or (using_touch and touch.pressed(action))
+
+
+func _exit_tree() -> void:
+	# Dynamic wheel meshes can share imported surfaces and overrides. Detach
+	# their instances before the renderer drops the last mesh references.
+	if not is_instance_valid(chassis) or chassis.get_child_count()==0:
+		return
+	var hold_until_detached: Array[Mesh] = []
+	var active_model := chassis.get_child(0)
+	for hub in active_model.get_children():
+		if not hub.has_node("WheelRotation"):
+			continue
+		for wheel_piece: MeshInstance3D in hub.find_children("*","MeshInstance3D",true,false):
+			if wheel_piece.mesh:
+				hold_until_detached.append(wheel_piece.mesh)
+				wheel_piece.mesh = null
 
 
 func _notification(what: int) -> void:
@@ -1225,13 +1248,31 @@ func _miami_race_visibility() -> bool:
 
 
 func _apply_race_camera_distance() -> void:
+	if is_instance_valid(world) and world.endless and not world.miami and state != "menu":
+		if looking_back:
+			# The rear view has its own shorter clip plane: unlike the chase
+			# camera it cannot expose the end of the lean look-behind pool.
+			camera.far = 495.0 if mobile_profile >= 0 else 740.0
+		else:
+			camera.far = [550.0,600.0,640.0][mobile_profile] if mobile_profile >= 0 else (
+				1200.0 if int(graphics_options.get("high_end",1)) == 2 else 1100.0)
+		return
 	camera.far = RenderQuality.race_draw_distance(_miami_race_visibility(), mobile_profile, _active_graphics())
+
+
+func _apply_route_viewport(options:Dictionary) -> void:
+	RenderQuality.apply_viewport(get_viewport(), options, _miami_race_visibility())
+	if is_instance_valid(world) and world.endless and not world.miami and state != "menu" and mobile_profile < 0:
+		var vp := get_viewport()
+		var stability := smoothstep(.72,.94,vp.scaling_3d_scale)
+		vp.mesh_lod_threshold = .75 if int(options.get("high_end",1))==2 else 1.05
+		vp.texture_mipmap_bias = -.15*stability if vp.use_taa else -.085*stability
 
 
 func _apply_graphics_profile() -> void:
 	_miami_resolution.forget()
 	var options := _active_graphics()
-	RenderQuality.apply_viewport(get_viewport(), options, _miami_race_visibility())
+	_apply_route_viewport(options)
 	RenderQuality.apply_device_budgets(options)
 	CarPaint.set_quality(int(options.get("high_end",1)))
 	world.apply_night_profile(options)
@@ -1397,6 +1438,7 @@ func _show_menu() -> void:
 		_clear_intro_fx()
 	state = "menu"
 	_day_clock_live = false
+	_clear_wangan_weather()
 	world.set_day_night_active(false)
 	_set_day_player_power(1.0)
 	world.select_route(false)
@@ -1510,6 +1552,23 @@ func _warm_first_race_views() -> void:
 	card.add_child(title)
 	title.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var phases:=[original_time,150.0,76.0]
+	if world.endless and not world.miami:
+		# Exercise the exact opaque dry/wet shader branches behind the
+		# existing loading card. Restore the authoritative clock before intro.
+		var dry := original_time
+		var wettest := original_time
+		var best := -1.0
+		var least := 2.0
+		for seconds in range(0,540,15):
+			var sample := wangan_weather.sample(float(seconds))
+			var wetness := float(sample.get("wetness",0.0))
+			if wetness>best:
+				best=wetness
+				wettest=float(seconds)
+			if wetness<least:
+				least=wetness
+				dry=float(seconds)
+		phases=[dry,wettest,original_time]
 	var warmed:=0
 	var monitor:=Performance.PIPELINE_COMPILATIONS_DRAW
 	var initial_draw_pipelines:=int(Performance.get_monitor(monitor))
@@ -1619,7 +1678,7 @@ func _start(with_intro: bool = false) -> void:
 		engine_audio.reset_run()
 	state = "running"
 	_apply_race_camera_distance()
-	RenderQuality.apply_viewport(get_viewport(), _active_graphics(), _miami_race_visibility())
+	_apply_route_viewport(_active_graphics())
 	_configure_traffic_horizon()
 	world.show()
 	player.show()
@@ -1690,6 +1749,9 @@ func _start(with_intro: bool = false) -> void:
 		hud.show()
 		touch.visible = using_touch
 
+	wangan_weather.reset(day_seed)
+	_clear_wangan_weather()
+	day_night.duration = 540.0 if not world.miami and world.endless else DayNightManager.PERIOD
 	day_night.reset(day_seed)
 	_day_clock_live = true
 	_day_frame_delay = 0.0
@@ -1721,6 +1783,11 @@ func _apply_day_night(force := false) -> void:
 		return
 	_day_frame_delay = 1.0/30.0
 	var lighting := day_night.sample()
+	if not world.miami and world.endless:
+		wangan_weather_state = wangan_weather.sample(day_night.elapsed)
+		wangan_weather_state.daylight = lighting.daylight
+		lighting.lamp = maxf(float(lighting.lamp),float(wangan_weather_state.cloud)*0.45)
+		lighting.weather = wangan_weather_state
 	world.apply_day_night(lighting,force)
 	var power := roundf(float(lighting.lamp)*48.0)/48.0
 	if not force and is_equal_approx(power,_day_last_serial_power):
@@ -1736,6 +1803,35 @@ func _apply_day_night(force := false) -> void:
 				car.lamps.set_running_light_power(power)
 	for car: RemoteLanCar in remote_cars.values():
 		car.set_day_light_power(power)
+
+
+func _clear_wangan_weather() -> void:
+	wangan_weather_state.clear()
+	if is_instance_valid(_wangan_weather_fx):
+		_wangan_weather_fx.clear()
+
+
+func _wangan_tunnel_amount() -> float:
+	if world.miami or not world.endless or not is_instance_valid(world.segment_pool):
+		return 0.0
+	if not world.segment_pool.has_method("tunnel_acoustics"):
+		return 0.0
+	return float(world.segment_pool.call("tunnel_acoustics", world.station_origin + station))
+
+
+func _update_wangan_weather_fx(dt: float) -> void:
+	if DisplayServer.get_name() == "headless" or wangan_weather_state.is_empty() or state not in ["running", "intro"]:
+		return
+	if not is_instance_valid(_wangan_weather_fx):
+		if maxf(float(wangan_weather_state.rain), float(wangan_weather_state.wetness)) < 0.025:
+			return
+		_wangan_weather_fx = WanganWeatherFX.new()
+		add_child(_wangan_weather_fx)
+	_wangan_weather_fx.set_profile(mobile_profile)
+	var info: Dictionary = CAR_DATA[selected]
+	_wangan_weather_fx.apply_weather(camera, player, traffic, wangan_weather_state,
+		speed, dt, _wangan_tunnel_amount() > 0.42, float(audio_mix.effects) if sound_enabled else 0.0,
+		float(info.width), float(info.length))
 
 
 func _set_day_player_power(power: float) -> void:
@@ -2023,6 +2119,7 @@ func _set_look_back(active: bool) -> void:
 	if looking_back == active:
 		return
 	looking_back = active
+	_apply_race_camera_distance()
 	_follow_camera(0.0, true)
 	ui.refresh_gauges()
 
@@ -3336,7 +3433,9 @@ func _audio_frame(dt: float) -> void:
 		elif not radio_allowed and music_player.playing:
 			music_player.stop()
 	var inside: bool = camera_mode == CAMERA_COCKPIT and cockpit._inside
-	engine_audio.set_tunnel(audible and world.endless and world.miami and _section_name()=="HARBOR TUNNEL")
+	var tunnel := _wangan_tunnel_amount()
+	engine_audio.set_tunnel(audible and world.endless and (
+		(world.miami and _section_name()=="HARBOR TUNNEL") or tunnel > 0.04), tunnel)
 	engine_audio.update_state(dt, str(CAR_DATA[selected]["code"]), engine_rpm, redline_rpm,
 			dynamics.throttle, shift_delay > 0.0, audible, inside, gear, dynamics.boost, float(gas_input))
 	var slip := maxf(dynamics.front_slip, dynamics.rear_slip) * 2.5

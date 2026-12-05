@@ -291,6 +291,47 @@ static func apply_miami_distance_shadows(sun: DirectionalLight3D, options: Dicti
 	sun.directional_shadow_fade_start = .82
 
 
+# Wangan's neon HDR grade stays in the rolling menu and the infinite race.
+static func apply_wangan_canyon(env: Environment, sun: DirectionalLight3D, options: Dictionary) -> void:
+	var mobile := int(options.get("mobile_profile",-1)) >= 0
+	var native := not mobile and RenderingServer.get_current_rendering_method() == "forward_plus"
+	var ultra := native and int(options.get("high_end",1)) == 2
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_agx_contrast = 1.17 if ultra else 1.10
+	env.tonemap_agx_white = 13.8 if ultra else 16.29
+	env.tonemap_exposure = 1.04
+	env.adjustment_color_correction = null
+	env.adjustment_contrast = 1.045 if ultra else 1.025
+	env.adjustment_saturation = 1.075 if ultra else 1.10
+	env.glow_hdr_threshold = 1.51
+	env.glow_hdr_luminance_cap = 5.2
+	env.glow_intensity = (0.235 if ultra else 0.22) if not mobile else minf(env.glow_intensity,0.16)
+	for i in 7:
+		env.set_glow_level(i,[0.15,0.46,0.20,0.025,0.0,0.0,0.0][i])
+	env.ssao_enabled = native and int(options.get("high_end",1)) > 0
+	# Tight enough for window reveals and canopy edges. Don't make whole
+	# buildings black under the raised expressway, or halo the horizon.
+	env.ssao_radius = .79 if ultra else .70
+	env.ssao_intensity = 1.53 if ultra else 1.34
+	env.ssao_power = 1.40
+	env.ssao_detail = 1.0
+	env.ssao_sharpness = .93
+	env.ssao_light_affect = .085
+	env.ssil_enabled = ultra
+	env.ssil_radius = 2.65
+	env.ssil_intensity = .32
+	env.ssil_normal_rejection = .84
+	env.ssr_enabled = ultra
+	env.ssr_max_steps = 64 if ultra else 48
+	env.volumetric_fog_enabled = ultra and env.fog_enabled
+	if env.volumetric_fog_enabled:
+		env.volumetric_fog_length = 480.0
+		env.volumetric_fog_density = 0.00044
+		env.volumetric_fog_sky_affect = 0.055
+	if native:
+		apply_miami_distance_shadows(sun,options,false)
+
+
 static func _apply_glow(environment: Environment, enabled: bool, profile: int, cinematic: bool, lobby: bool) -> void:
 	environment.glow_enabled = enabled
 	environment.glow_bloom = 0.0

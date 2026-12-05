@@ -8,9 +8,12 @@ uniform float dawn_mix : hint_range(0.0,1.0) = 0.0;
 uniform vec3 sun_dir = vec3(-0.42,0.104,-0.902);
 uniform vec3 moon_dir = vec3(0.56,0.34,0.755);
 uniform bool use_global_cycle = false;
+// Independent Wangan Sky resource.
+uniform bool tokyo_canyon = false;
 global uniform vec4 nightshift_sky_cycle;
 global uniform vec3 nightshift_sky_sun;
 global uniform vec3 nightshift_sky_moon;
+global uniform vec3 nightshift_wangan_weather;
 
 vec3 star_hash(vec2 p) {
 	vec3 q = fract(vec3(p.x,p.y,p.x) * vec3(0.1031,0.1030,0.0973));
@@ -72,6 +75,13 @@ void sky() {
 	night += vec3(.041,.060,.094)*moon_haze+vec3(.029,.012,.044)*warm*horizon*(1.0-blue_hour*.63);
 	vec3 amber = mix(dusk,dawn,sunrise);
 	amber = mix(amber*vec3(.78,.89,1.1),amber,solar_twilight);
+	if (tokyo_canyon) {
+		vec3 harbour_haze = mix(vec3(.092,.119,.182),vec3(.183,.137,.107),warm*.32);
+		night = mix(vec3(.013,.023,.049),harbour_haze,horizon*horizon);
+		night += vec3(.035,.045,.086)*moon_haze+vec3(.022,.030,.057)*pow(1.0-h,8.0);
+		amber = mix(amber,vec3(.47,.31,.36),0.38 + h*.14);
+		blue = mix(blue,vec3(.38,.51,.64),horizon*.33);
+	}
 	vec3 air = mix(mix(amber,blue,day),night,blue_hour);
 	float cool_twilight = smoothstep(.16,.57,blue_hour)*(1.0-smoothstep(.72,1.0,blue_hour));
 	vec3 indigo = mix(vec3(.19,.254,.49),vec3(.054,.14,.36),smoothstep(.025,.75,h));
@@ -99,6 +109,10 @@ void sky() {
 		morning_cloud += vec3(.24,.094,.084)*warm;
 		vec3 day_cloud = mix(vec3(.34,.48,.68),vec3(1.37,1.48,1.58),smoothstep(.2,.94,edge));
 		vec3 night_cloud = mix(vec3(.066,.113,.201),vec3(.155,.233,.37),edge*(.52+.48*moon_haze));
+		if (tokyo_canyon) {
+			night_cloud = mix(vec3(.019,.028,.052),vec3(.097,.109,.161),edge*(.57+.43*moon_haze));
+			night_cloud += vec3(.060,.028,.015)*horizon*horizon;
+		}
 		vec3 indigo_cloud = mix(vec3(.11,.155,.31),vec3(.46,.29,.48),edge*(.55+.45*warm));
 		vec3 cloud = mix(mix(mix(sunset_cloud,morning_cloud,sunrise),day_cloud,day),night_cloud,blue_hour);
 		cloud = mix(cloud,indigo_cloud,cool_twilight*.72);
@@ -123,8 +137,18 @@ void sky() {
 			air += vec3(.87,1.17,1.56) * moon_disk * moon_visible * (1.0-.87*coverage) * (1.0-mark) * (.35+.65*phase);
 		}
 		if (blue_hour > .29 && h > .055) {
-			air += stars(d,h,coverage,blue_hour,moon_haze*moon_visible);
+			float city_star_visibility = tokyo_canyon ? smoothstep(.16,.78,h)*.34 : 1.0;
+			air += stars(d,h,coverage,blue_hour,moon_haze*moon_visible)*city_star_visibility;
 		}
 		COLOR = air;
 	}
+	if (live && nightshift_wangan_weather.x > .001) {
+		float clouds = texture(wisps,d.xz*0.09/(.19+h)+vec2(.07,.01)).r;
+		float cloud_roll = smoothstep(.18,.70,clouds);
+		vec3 cover = mix(vec3(.096,.126,.177),vec3(.220,.255,.318),cloud_roll);
+		cover *= mix(1.0,.38,blue_hour);
+		COLOR = mix(COLOR,cover,nightshift_wangan_weather.x*(.72+.24*cloud_roll));
+		COLOR += vec3(.29,.40,.65)*nightshift_wangan_weather.z*(.32+.68*cloud_roll);
+	}
+
 }

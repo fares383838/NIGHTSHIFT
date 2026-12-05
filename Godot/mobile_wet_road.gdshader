@@ -1,5 +1,6 @@
 shader_type spatial;
 #include "res://nightshift_scene_lighting.gdshaderinc"
+#include "res://wangan_street_glow.gdshaderinc"
 render_mode diffuse_lambert, specular_schlick_ggx;
 // UVs from both road builders are 0.32 units per metre.
 uniform sampler2D aggregate : repeat_enable, filter_linear_mipmap_anisotropic;
@@ -8,6 +9,7 @@ uniform bool lane_markings = false;
 uniform bool endless = false;
 uniform vec4 galleries;
 uniform float sheen = 0.65;
+uniform float storm_film : hint_range(-1.0,1.0) = -1.0;
 // Wangan Endless uses tile-local road coordinates. The fixed course has
 // explicit global covered-gallery ranges and does not use this parameter.
 instance uniform float baked_safe_pools = 0.0;
@@ -41,7 +43,7 @@ void fragment() {
 	vec2 road = UV / 0.32;
 	float grain = texture(aggregate, UV*1.6).r;
 	float patch = texture(wear_map, road*vec2(0.11,0.026)).g;
-	float wet = (0.23 + 0.77*smoothstep(0.14,0.62,patch)) * sheen;
+	float wet = (0.23 + 0.77*smoothstep(0.14,0.62,patch)) * (storm_film < 0.0 ? sheen : mix(.17,.95,storm_film*(1.0-step(1.5,baked_safe_pools)*.86)));
 	float flecks = smoothstep(0.045,0.19,grain);
 	float facing = 1.0-clamp(dot(normalize(NORMAL),VIEW),0.0,1.0);
 	vec3 base = mix(vec3(0.036,0.041,0.051),vec3(0.017,0.022,0.030),wet)*(0.66+2.2*grain);
@@ -72,4 +74,7 @@ void fragment() {
 	METALLIC = 0.01;
 	SPECULAR = 0.33;
 	EMISSION = 0.63*film*(warm*sodium*1.05 + vec3(1.0,0.025,0.009)*(tail_streak(rear_pose,patch-0.5)*brake_gain*0.49 + tail_streak(traffic_pose,patch-0.5)*0.37));
+	if (storm_film>=0.0) {
+		EMISSION += wangan_street_glow(ground_xz,INV_VIEW_MATRIX[3].xz,wet * (0.45 + 0.44 * storm_film),tunnel,patch)*.25;
+	}
 }

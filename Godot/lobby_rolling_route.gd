@@ -8,7 +8,7 @@ const MIAMI_SEED := 2460239784
 const WANGAN_SEED := 305
 const COAST_ORIGIN_M := 865.0
 const COAST_SUNSET_S := 80.0
-const WANGAN_NIGHT_S := 145.0
+const WANGAN_NIGHT_S := 280.0
 const PREVIEW_LANE_M := 0.0
 const STREAM_STEP_M := 6.0
 
@@ -56,7 +56,7 @@ func setup(miami: bool, options: Dictionary) -> bool:
 	light_options["high_end"]=clampi(int(light_options.get("high_end",1)),0,1)
 	light_options["shadows"]=clampi(int(light_options.get("shadows",1)),0,1)
 	light_options["motion_blur"]=0
-	var same_route := _leased and _miami==miami and _world.miami==miami and _world.endless==miami
+	var same_route := _leased and _miami==miami and _world.miami==miami and _world.endless
 	if same_route and _rolling_options==light_options and _world._profile_options==light_options and _world._day_active:
 		active=true
 		return true
@@ -71,16 +71,19 @@ func setup(miami: bool, options: Dictionary) -> bool:
 		if _world._day_active:
 			_world.set_day_night_active(false)
 		_world.apply_night_profile(_rolling_options)
-		_world.select_route(miami,MIAMI_SEED if miami else WANGAN_SEED,
-			Callable(),_budget if miami else null,miami,true)
+		_world.select_route(true,MIAMI_SEED if miami else WANGAN_SEED,Callable(),_budget,miami,true)
 		if miami:
 			var first_coast:Vector3i=_world.segment_pool.itinerary.chapter(0)
 			var coast_end:float=float(first_coast.y+first_coast.z)*World.Route.LENGTH
 			start_distance_m=COAST_ORIGIN_M
 			loop_end_distance_m=minf(start_distance_m+1100.0,coast_end-150.0)
 		else:
-			start_distance_m=clampf(_world.bridge_start+65.0,8.0,_world.route_length-220.0)
-			loop_end_distance_m=clampf(_world.bridge_end+285.0,start_distance_m+130.0,_world.route_length-80.0)
+			start_distance_m = 48.0
+			for i in range(8):
+				if _world.segment_pool.route.kind(i) == 7:
+					start_distance_m = i * World.Route.LENGTH + 34.0
+					break
+			loop_end_distance_m = start_distance_m + 460.0
 	else:
 		_world.apply_night_profile(_rolling_options)
 	_world.apply_visual_options(_rolling_options)
@@ -88,6 +91,7 @@ func setup(miami: bool, options: Dictionary) -> bool:
 	_last_streamed=-INF
 	_last_cell=-2147483648
 
+	_clock.duration = DayNight.PERIOD if miami else 540.0
 	_clock.reset(MIAMI_SEED if miami else WANGAN_SEED)
 	_clock.elapsed=COAST_SUNSET_S if miami else WANGAN_NIGHT_S
 	_world.set_day_night_active(true)
@@ -138,7 +142,7 @@ func road_pose(distance_m: float, lateral := PREVIEW_LANE_M) -> Transform3D:
 	var s:=_safe_station(distance_m)
 	var front:Vector3=_world.tangent_at(s).normalized()
 	var road_up:=Vector3.UP
-	if _miami and is_instance_valid(_world.segment_pool):
+	if _world.endless and is_instance_valid(_world.segment_pool):
 		road_up=_world.segment_pool.route.frame(_world.station_origin+s).basis.y.normalized()
 	var across:=road_up.cross(front).normalized()
 	var up:=front.cross(across).normalized()
@@ -155,7 +159,7 @@ func stream_at(distance_m: float) -> void:
 		return
 	_last_streamed=s
 	_last_cell=cell
-	if _miami and is_instance_valid(_world.segment_pool):
+	if _world.endless and is_instance_valid(_world.segment_pool):
 		_world.stream_at(s)
 	# Existing bridge light placement and idle-only road presentation, never
 	# race position, score, physics, traffic seeds or motion effects.
@@ -169,7 +173,7 @@ func update_hero_reflections(hero: Node3D) -> void:
 
 func _safe_station(distance_m: float) -> float:
 	var s:=distance_m if is_finite(distance_m) else start_distance_m
-	if _miami:
+	if _world.endless:
 		# A little room for optical look-ahead; wrapping is an explicit
 		# editorial decision at the vehicle anchor, not at every ray sample.
 		return clampf(s,0.0,loop_end_distance_m+150.0)

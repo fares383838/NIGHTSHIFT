@@ -3,7 +3,7 @@ config_version=5
 
 [application]
 config/name="NIGHTSHIFT - Wangan"
-config/version="0.29.27"
+config/version="0.29.28"
 config/icon="res://assets/wangan-icon.svg"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.7", "Forward Plus")
@@ -56,6 +56,11 @@ environment/volumetric_fog/volume_depth=64
 common/physics_ticks_per_second=60
 
 [shader_globals]
+
+nightshift_wangan_weather={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
 
 nightshift_night_lights={
 "type": "float",

@@ -15,7 +15,7 @@ func _run() -> void:
 	game.set_camera_preference(game.CAMERA_COCKPIT)
 	game._start_from_menu()
 	assert(game.state == "intro" and not game.cockpit._inside)
-	for i in range(162):
+	for i in range(int(game.INTRO_DURATION * 60.0)):
 		game._advance_intro(1.0 / 60.0)
 	game._advance_intro(0.001)
 	assert(game.state == "running" and game.cockpit._inside)
@@ -34,7 +34,7 @@ func _run() -> void:
 	game.set_graphics_preset(2)
 	var mirror: SubViewport = game.cockpit._mirror_viewport
 	var mirror_camera: Camera3D = game.cockpit._mirror_camera
-	assert(game.camera.far == 10000.0 and mirror_camera.far == 3500.0)
+	assert(is_equal_approx(game.camera.far, game.RenderQuality.race_draw_distance(false, game.mobile_profile, game._active_graphics())) and mirror_camera.far == 3500.0)
 	assert(mirror.size == Vector2i(1024, 230) and mirror.anisotropic_filtering_level == Viewport.ANISOTROPY_16X)
 	var main_environment: Environment = game.world.get_world_3d().environment
 	assert(mirror_camera.environment != null and mirror_camera.environment != main_environment)

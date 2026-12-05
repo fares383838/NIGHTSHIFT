@@ -17,6 +17,7 @@ const DAWN_FOG := Color("#e1bcc7")
 const NIGHT_FOG := Color("#5b6b95")
 const NIGHT_FILL := Color("#92addb")
 
+var duration := PERIOD
 var elapsed := 0.0
 var _seed_phase := 0.0
 var _seed_bearing := 0.0
@@ -54,11 +55,11 @@ func apply_authority(authority_elapsed: float) -> void:
 		_authority_seen = true
 		_correction = 0.0
 	else:
-		_correction = clampf(authority_elapsed-elapsed,-PERIOD,PERIOD)
+		_correction = clampf(authority_elapsed-elapsed,-duration,duration)
 
 
 func sample() -> Dictionary:
-	var phase := fposmod(elapsed+_seed_phase,PERIOD)/PERIOD
+	var phase := fposmod(elapsed+_seed_phase,duration)/duration
 	var angle := TAU*(phase+.16)
 	var elevation := sin(angle)*.64
 	var horizon_radius := sqrt(maxf(0.0,1.0-elevation*elevation))

@@ -1,4 +1,6 @@
 shader_type spatial;
+#include "res://nightshift_scene_lighting.gdshaderinc"
+#include "res://wangan_street_glow.gdshaderinc"
 
 uniform sampler2D aggregate : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D grain : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -16,6 +18,32 @@ uniform vec4 white_marking : source_color = vec4(0.93, 0.90, 0.82, 1.0);
 uniform vec4 yellow_marking : source_color = vec4(0.91, 0.67, 0.25, 1.0);
 uniform vec4 galleries;
 uniform vec2 lamp_layout;
+uniform float storm_film : hint_range(-1.0,1.0) = -1.0;
+instance uniform float baked_safe_pools = 0.0;
+uniform vec4 rear_pose;
+uniform vec4 traffic_pose;
+uniform float brake_gain = 1.0;
+varying vec2 world_xz;
+
+void vertex() {
+	world_xz = (MODEL_MATRIX * vec4(VERTEX,1.0)).xz;
+}
+
+float wet_tail(vec4 pose) {
+	vec2 rel = world_xz - pose.xy;
+	float behind = -dot(rel,pose.zw) - 1.9;
+	float across = dot(rel,vec2(-pose.w,pose.z));
+	float spread = .23 + .064 * clamp(behind,0.,10.);
+	float stripe = 1.0 - smoothstep(.06,spread,abs(abs(across)-.68));
+	return step(.5,dot(pose.zw,pose.zw))*stripe*smoothstep(-.2,.3,behind)*(1.0-smoothstep(0.,10.,behind));
+}
+
+float wangan_lamp_lane(vec2 road, float pitch, float shift, float center) {
+	float z=mod(road.y+pitch*.5-shift,pitch)-pitch*.5;
+	vec2 d=vec2((road.x-center)/6.7,z/18.0);
+	float pool=max(0.0,1.0-dot(d,d));
+	return pool*pool;
+}
 
 float dash_integral(float s) {
 	const float period = 13.0;
@@ -206,9 +234,11 @@ void fragment() {
 	seam *= 1.0 - smoothstep(0.05, 0.25, footprint.x);
 	float repairs = smoothstep(0.42, 0.68, patch) * smoothstep(0.12, 0.62, lane_x);
 	float damp = smoothstep(0.28, 0.74, mix(weather, patch, 0.58));
-	float wet = damp * wetness;
 	float covered = max(covered_section(meters.y, galleries.xy), covered_section(meters.y, galleries.zw))
 		* (1.0 - open_side);
+	covered = max(covered,step(1.5,baked_safe_pools));
+	float surface_wetness = storm_film < 0.0 ? wetness : mix(.31,.98,storm_film*(1.0-.85*covered));
+	float wet = damp * surface_wetness;
 	float water = 0.0;
 	float shoreline = 0.0;
 	float submersion = 0.0;
@@ -228,6 +258,11 @@ void fragment() {
 		repair_inlay = (1.0 - smoothstep(-cut_aa, cut_aa, sdf)) * step(0.78, seed.x);
 		cut_seal = (1.0 - smoothstep(0.021, 0.043 + cut_aa, abs(sdf))) * step(0.78, seed.x)
 			* (1.0 - smoothstep(0.04, 0.24, pixel_span));
+		if (storm_film >= 0.0) {
+			float broken = texture(wear_map, meters*vec2(1.48,.67) + vec2(.37,.19)).r;
+			repair_inlay *= .62 + .25*broken;
+			cut_seal *= .33*smoothstep(.29,.64,broken);
+		}
 		// The broader dark fringe is porous wet asphalt. Only the flooded interior is mirror-smooth.
 		vec2 distortion = texture(wear_map, meters * vec2(0.47, 0.21) + vec2(0.37, 0.83)).rg * 2.0 - 1.0;
 		float road_relief = texture(wear_map, meters * vec2(0.83, 0.39)).g - 0.5;
@@ -237,9 +272,9 @@ void fragment() {
 		// of each carriageway, rather than mirroring the same pool distribution.
 		float rut_long = smoothstep(0.25, 0.72, texture(wear_map, vec2(meters.y * 0.021, meters.x * 0.13)).r);
 		float gutter = smoothstep(3.9, 5.65, traffic_side);
-		float waterline = mix(0.53, 1.15, wetness) + rut_long * track * 0.15 + gutter * 0.13 - repairs * 0.09;
+		float waterline = mix(0.53, 1.15, surface_wetness) + rut_long * track * 0.15 + gutter * 0.13 - repairs * 0.09;
 		float blur = clamp(fwidth(basin) * 0.54, 0.019, 0.62);
-		float available_water = smoothstep(0.19, 0.58, wetness) * (1.0 - 0.90 * covered);
+		float available_water = smoothstep(0.19, 0.58, surface_wetness) * (1.0 - 0.90 * covered);
 		water = (1.0 - smoothstep(waterline - blur, waterline + blur, basin)) * available_water;
 		shoreline = (1.0 - smoothstep(waterline, waterline + 0.38 + blur, basin)) * available_water;
 		submersion = smoothstep(0.0, 0.67, waterline - basin);
@@ -329,7 +364,7 @@ void fragment() {
 		+ (1.0 - repair_tint) * 0.20 + aggregate_finish + crack_edge * 0.10 - fracture * 0.05,
 		mobile ? 0.33 : 0.24, 0.86);
 	asphalt_roughness = mix(asphalt_roughness, 0.22 + 0.14 * (1.0 - wet), cut_seal);
-	float water_roughness = mix(0.21, 0.14, submersion) + rain_ripples * 0.016 * (1.0 - covered);
+	float water_roughness = mix(0.21, 0.14, submersion) - step(0.0,storm_film)*0.023*storm_film*(1.0-covered) + rain_ripples * 0.016 * (1.0 - covered);
 	// A single reflected ray cannot encode unresolved ripple variance at the horizon.
 	// Widen the lobe gradually while keeping the standing water reflective at range.
 	float unresolved_water = smoothstep(0.13, 1.10, pixel_span);
@@ -376,4 +411,23 @@ void fragment() {
 		ALBEDO *= mix(1.0, 0.52, covered);
 		EMISSION = vec3(0.69, 0.78, 0.91) * (0.010 + lit * (0.031 + wet * 0.11)) * covered;
 	}
+	if (storm_film >= 0.0) {
+		// Local sky fill keeps night markings readable. Older Compatibility
+		// hardware and Mobile never need the missing high-end light pools.
+		float sodium = wangan_lamp_lane(meters,52.,14.,-3.1);
+		float LED = wangan_lamp_lane(meters,52.,40.,15.4);
+		float tunnel_lamps = wangan_lamp_lane(meters,10.,3.4,-2.8)+wangan_lamp_lane(meters,10.,3.4,16.3);
+		float night = decorative_lighting();
+		float binder_read = mix(0.58,1.34,weather) * (1.0-rubber*.36);
+		EMISSION += vec3(.24,.33,.52) * ((.028+.013*wet)*night*(1.0-covered)+.032*covered) * binder_read;
+		EMISSION += (vec3(.98,.57,.30)*sodium + vec3(.40,.66,.94)*LED) * night*(1.0-covered)*mix(.070,.136,wet);
+		vec3 tunnel_tint = mix(vec3(.47,.74,1.0),vec3(1.0,.64,.34),step(0.5,fract(meters.y/60.0)));
+		EMISSION += tunnel_tint*tunnel_lamps*covered*mix(.079,.14,wet);
+		EMISSION += wangan_street_glow(world_xz,INV_VIEW_MATRIX[3].xz,clamp(wet*0.42+storm_film*0.64,0.0,1.0),covered,weather)*.24;
+	}
+	if (storm_film >= 0.0) {
+		float strewn = wet_tail(rear_pose)*brake_gain + wet_tail(traffic_pose)*.53;
+		EMISSION += vec3(.72,.023,.013)*strewn*(.23+storm_film*.77)*mix(wet,.86,water);
+	}
+
 }

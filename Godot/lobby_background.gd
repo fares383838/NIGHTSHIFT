@@ -222,7 +222,10 @@ func _begin_rolling() -> void:
 		return
 	_rolling_world.show()
 	camera.environment=_rolling.environment()
-	camera.far=260.0 if _mobile_profile>=0 else 365.0
+	if _rolling_miami:
+		camera.far=260.0 if _mobile_profile>=0 else 365.0
+	else:
+		camera.far=525.0 if _mobile_profile>=0 else 930.0
 	rolling_distance_m=_rolling.start_distance_m
 	_rolling_elapsed=0.0
 	_rolling.stream_at(rolling_distance_m)

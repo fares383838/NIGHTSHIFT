@@ -156,10 +156,13 @@ func play_passby(side_offset_m: float, relative_speed_mps: float, car_code: Stri
 
 var _echo_slot := -1
 var _in_tunnel := false
-func set_tunnel(active: bool) -> void:
-	if active==_in_tunnel:
+var _tunnel_depth := -1.0
+func set_tunnel(active: bool, wangan_depth := 0.0) -> void:
+	var depth := clampf(wangan_depth, 0.0, 1.0)
+	if active==_in_tunnel and is_equal_approx(depth,_tunnel_depth):
 		return
 	_in_tunnel=active
+	_tunnel_depth=depth
 	var bus := AudioServer.get_bus_index(BUSES.ENGINE)
 	if bus<0:
 		return
@@ -177,6 +180,12 @@ func set_tunnel(active: bool) -> void:
 			reverb.dry=.94
 			_echo_slot=AudioServer.get_bus_effect_count(bus)
 			AudioServer.add_bus_effect(bus,reverb)
+	var effect := AudioServer.get_bus_effect(bus,_echo_slot) as AudioEffectReverb
+	if effect:
+		effect.room_size = lerpf(0.62,0.82,depth)
+		effect.damping = lerpf(0.72,0.52,depth)
+		effect.wet = lerpf(0.11,0.31,depth)
+		effect.dry = lerpf(0.94,0.87,depth)
 	AudioServer.set_bus_effect_enabled(bus,_echo_slot,active)
 
 func reset_run() -> void:

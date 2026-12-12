@@ -402,6 +402,7 @@ func _update_miami_ambiance(at: float) -> void:
 	var step := roundi(dusk*40)
 	if step!=_sky_step and _voyage_sky:
 		_sky_step=step
+		_miami_pool.architecture.lighting(step*.025)
 		_voyage_sky.sky_material.set_shader_parameter("nightfall",step*.025)
 	env.fog_light_color=SECTOR_FOG[previous].lerp(SECTOR_FOG[ch.x],blend)
 	env.background_energy_multiplier=.82*scale_factor
@@ -501,6 +502,8 @@ func apply_night_profile(options: Dictionary) -> void:
 			_voyage_sky.sky_material = _miami_sky.sky_material.duplicate()
 			_voyage_sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 		_sky_step=-1
+		_previous_ambiance_sample=-2147483648
+		_miami_pool.architecture.lighting(0.0)
 		env.sky = _voyage_sky if endless else _miami_sky
 		env.background_mode = Environment.BG_SKY
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR

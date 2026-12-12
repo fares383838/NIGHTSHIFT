@@ -8,8 +8,8 @@ const CREAM := Color("#e8d4b4")
 const BLUE := Color("#63c9e7")
 const ROSE := Color("#f58cb6")
 const GOLD := Color("#f2b774")
-const HULL := 9
-const FLASH := 10
+const HULL := 8
+const FLASH := 9
 var itinerary := Journey.new()
 var kits := []
 var capacity := PackedInt32Array()
@@ -20,8 +20,6 @@ var buffers := []
 var frame_rows: Array[Transform3D] = []
 var extra := PackedFloat32Array()
 var palm_kits := []
-const TOWERS := [preload("res://scenes/environment/financial_district/tidal_exchange.tscn"), preload("res://scenes/environment/financial_district/meridian.tscn"), preload("res://scenes/environment/financial_district/biscayne_house.tscn"), preload("res://scenes/environment/financial_district/prism.tscn"), preload("res://scenes/environment/financial_district/azul_court.tscn"), preload("res://scenes/environment/financial_district/solstice.tscn")]
-var tower_slots := []
 var foundation_slots: Array[MultiMesh] = []
 var palm_slots := []
 var signs := ["DOWNTOWN", "SOUTH BEACH", "I-95 NORTH", "AIRPORT"]
@@ -116,13 +114,6 @@ func prepare(world) -> void:
 			var node := _batch(tile, prototype.mesh, PALM_ROWS)
 			palms.append(node)
 		palm_slots.append(palms)
-		var skyline: Array[MeshInstance3D] = []
-		for scene: PackedScene in TOWERS:
-			var tower := scene.instantiate() as MeshInstance3D
-			tower.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			tile.add_child(tower)
-			skyline.append(tower)
-		tower_slots.append(skyline)
 		var foundation := _batch(tile,shapes[0],64)
 		foundation.material_override = masonry
 		foundation_slots.append(foundation.multimesh)
@@ -185,7 +176,7 @@ func _build_kits() -> void:
 				batches.append([])
 			if biome == B.COAST:
 				# Read the existing Ocean Drive recipe once at load time.
-				_block(0,0,variant,false)
+				_block(0,0,variant)
 				# Old decorative bridge arches belong to fixed Miami only.
 			else:
 				_common(biome,variant)
@@ -376,29 +367,13 @@ func _previous_coast_index(index: int) -> int:
 		sector = itinerary.chapter(previous)
 	return previous
 
-func _raw_tower_order(index: int) -> PackedInt32Array:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(Vector3i(street_seed,index,0x4349))
-	var order := PackedInt32Array([0,1,2,3,4,5])
-	for i in range(order.size()-1,0,-1):
-		var j := rng.randi_range(0,i)
-		var prev := order[i]
-		order[i] = order[j]
-		order[j] = prev
-	return order
-
-func tower_order(index: int) -> PackedInt32Array:
+func _previous_skyline_index(index: int) -> int:
 	var previous := index-1
 	var ch := itinerary.chapter(previous)
 	while ch.x not in [B.COAST,B.CITY,B.PORT]:
 		previous = ch.y-1
 		ch = itinerary.chapter(previous)
-	var order := _raw_tower_order(index)
-	if order[0] == _raw_tower_order(previous)[-1]:
-		var swap := order[1]
-		order[1] = order[0]
-		order[0] = swap
-	return order
+	return previous
 
 func _dress_city(slot: int,index: int,chapter: Vector3i) -> void:
 	var ground := foundation_slots[slot]
@@ -414,12 +389,13 @@ func _dress_city(slot: int,index: int,chapter: Vector3i) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash(Vector3i(street_seed,index,0x5044))
 	for lot in order.size():
-		var tower: MeshInstance3D = tower_slots[slot][order[lot]]
-		var width := rng.randf_range(.91,1.08)
+		var tower: MeshInstance3D = tower_slots[slot][lot]
+		tower.mesh = architecture.towers[order[lot]]
+		var width := minf(35.0/tower.mesh.get_aabb().size.x,rng.randf_range(.91,1.08))
 		var height := rng.randf_range(.88,1.16)
-		var along := (lot+.5)*Route.LENGTH/order.size()+rng.randf_range(-2.2,2.2)
-		var x := rng.randf_range(79.,97.)
-		if chapter.x==B.CITY and (index+lot)%2==0:
+		var along := (lot+.5)*Route.LENGTH/order.size()+rng.randf_range(-1.3,1.3)
+		var x := rng.randf_range(84.,98.)
+		if chapter.x==B.CITY and lot%2==0:
 			x = -rng.randf_range(42.,65.)
 		elif chapter.x==B.PORT:
 			x += 64.
@@ -480,6 +456,7 @@ func _finish_slot(slot: int,index: int) -> void:
 					placement.origin.z += float(posmod(hash(Vector3i(layout_seed,v,n)),701)-350)*.01
 				palm.set_instance_transform(n,_warp(placement))
 	_dress_city(slot,index,chapter)
+	architecture.plant(slot,hotel_slots[slot],tower_slots[slot])
 	var next := itinerary.chapter(chapter.y+chapter.z)
 	var remaining := chapter.y+chapter.z-index
 	var board: Label3D = boards[slot]

@@ -1,0 +1,25 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/aurora.res" id="1_0rhbx"]
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/palm0.res" id="2_ibnt2"]
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/palm1.res" id="3_maqfl"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_6jqvr"]
+size = Vector3(35, 6.35, 25)
+
+[node name="Aurora" type="MeshInstance3D" unique_id=224859670]
+mesh = ExtResource("1_0rhbx")
+
+[node name="Podium" type="StaticBody3D" parent="." unique_id=1375301645]
+
+[node name="Footprint" type="CollisionShape3D" parent="Podium" unique_id=1804627167]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.175, 0)
+shape = SubResource("BoxShape3D_6jqvr")
+
+[node name="Palm0" type="MeshInstance3D" parent="." unique_id=708006912]
+transform = Transform3D(0.74561405, 0, 0, 0, 0.74561405, 0, 0, 0, 0.74561405, -15.05, 0.47, 14.84)
+mesh = ExtResource("2_ibnt2")
+
+[node name="Palm1" type="MeshInstance3D" parent="." unique_id=1864249645]
+transform = Transform3D(-0.838044, 0, 0.78321546, 0, 1.147059, 0, -0.78321546, 0, -0.838044, 15.05, 0.47, 14.84)
+mesh = ExtResource("3_maqfl")

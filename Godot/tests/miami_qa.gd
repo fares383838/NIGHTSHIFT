@@ -109,8 +109,9 @@ func verify_streetscape(pool: Node3D) -> void:
 		sequences[str(order)] = true
 		pool._dress_street(0, index, 0, 0)
 		var rear_edge := -INF
-		for model in order:
-			var hotel: MeshInstance3D = pool.hotel_slots[0][model]
+		for lot in order.size():
+			var model := order[lot]
+			var hotel: MeshInstance3D = pool.hotel_slots[0][lot]
 			assert(hotel.mesh.resource_path.ends_with(pool.HOTEL_NAMES[model] + ".res"))
 			var footprint := hotel.transform * hotel.mesh.get_aabb()
 			assert(footprint.position.x > 24.0 and absf(footprint.position.y + .84) < .02)
@@ -124,7 +125,7 @@ func verify_streetscape(pool: Node3D) -> void:
 	pool._dress_street(0,0,0,0)
 	var first: PackedInt32Array = pool._street_order(0)
 	for i in first.size():
-		assert(pool.hotel_slots[0][first[i]].transform == initial[i])
+		assert(pool.hotel_slots[0][i].transform == initial[i])
 	# Restore the slot's actual streamed segment, including its placement on curves.
 	var original: int = pool.tiles[0].get_meta("street_index")
 	pool._dress_street(0, original, pool.route.kind(original), pool.Route.section_at(original + pool.CoastRoute.OFFSET))

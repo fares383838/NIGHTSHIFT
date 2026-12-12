@@ -1,0 +1,34 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/calypso.res" id="1_jjbtq"]
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/palm0.res" id="2_gt1wl"]
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/palm1.res" id="3_wlsfb"]
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/palm2.res" id="4_xb253"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_xn4j1"]
+size = Vector3(33, 6.35, 22)
+
+[node name="Calypso" type="MeshInstance3D" unique_id=2134226503]
+mesh = ExtResource("1_jjbtq")
+
+[node name="Podium" type="StaticBody3D" parent="." unique_id=1369485767]
+
+[node name="Footprint" type="CollisionShape3D" parent="Podium" unique_id=1746646849]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.175, 0)
+shape = SubResource("BoxShape3D_xn4j1")
+
+[node name="Palm0" type="MeshInstance3D" parent="." unique_id=649811147]
+transform = Transform3D(0.74561405, 0, 0, 0, 0.74561405, 0, 0, 0, 0.74561405, -14.19, 0.47, 13.34)
+mesh = ExtResource("2_gt1wl")
+
+[node name="Palm1" type="MeshInstance3D" parent="." unique_id=1091308980]
+transform = Transform3D(-0.838044, 0, 0.78321546, 0, 1.147059, 0, -0.78321546, 0, -0.838044, 14.19, 0.47, 13.34)
+mesh = ExtResource("3_wlsfb")
+
+[node name="Palm2" type="MeshInstance3D" parent="." unique_id=1240444103]
+transform = Transform3D(0.030613001, 0, -0.45208973, 0, 0.453125, 0, 0.45208973, 0, 0.030613001, -11, 21.65, 4.2)
+mesh = ExtResource("4_xb253")
+
+[node name="Palm3" type="MeshInstance3D" parent="." unique_id=755282290]
+transform = Transform3D(0.32148483, 0, 0.3943303, 0, 0.50877196, 0, -0.3943303, 0, 0.32148483, 11, 21.65, 4.2)
+mesh = ExtResource("2_gt1wl")

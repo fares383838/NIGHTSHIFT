@@ -1,0 +1,58 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/cascada.res" id="1_rhep0"]
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/palm0.res" id="2_2v12x"]
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/palm1.res" id="3_eg53u"]
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/palm2.res" id="4_86k5q"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_4jwmd"]
+size = Vector3(35, 6.35, 25)
+
+[node name="Cascada" type="MeshInstance3D" unique_id=1660284932]
+mesh = ExtResource("1_rhep0")
+
+[node name="Podium" type="StaticBody3D" parent="." unique_id=1611558252]
+
+[node name="Footprint" type="CollisionShape3D" parent="Podium" unique_id=1949145609]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.175, 0)
+shape = SubResource("BoxShape3D_4jwmd")
+
+[node name="Palm0" type="MeshInstance3D" parent="." unique_id=1109006184]
+transform = Transform3D(0.74561405, 0, 0, 0, 0.74561405, 0, 0, 0, 0.74561405, -15.05, 0.47, 14.84)
+mesh = ExtResource("2_2v12x")
+
+[node name="Palm1" type="MeshInstance3D" parent="." unique_id=681853048]
+transform = Transform3D(-0.838044, 0, 0.78321546, 0, 1.147059, 0, -0.78321546, 0, -0.838044, 15.05, 0.47, 14.84)
+mesh = ExtResource("3_eg53u")
+
+[node name="Palm2" type="MeshInstance3D" parent="." unique_id=1860828043]
+transform = Transform3D(0.025334898, 0, -0.3741432, 0, 0.375, 0, 0.3741432, 0, 0.025334898, -8.96, 28.53, 10.7)
+mesh = ExtResource("4_86k5q")
+
+[node name="Palm3" type="MeshInstance3D" parent="." unique_id=1182489819]
+transform = Transform3D(0.26605642, 0, 0.32634234, 0, 0.42105266, 0, -0.32634234, 0, 0.26605642, 8.96, 28.53, 10.7)
+mesh = ExtResource("2_2v12x")
+
+[node name="Palm4" type="MeshInstance3D" parent="." unique_id=660794713]
+transform = Transform3D(-0.46629247, 0, -0.06344036, 0, 0.4705883, 0, 0.06344036, 0, -0.46629247, -9.38, 50.13, 7.925)
+mesh = ExtResource("3_eg53u")
+
+[node name="Palm5" type="MeshInstance3D" parent="." unique_id=547492818]
+transform = Transform3D(0.30599317, 0, -0.21677911, 0, 0.375, 0, 0.21677911, 0, 0.30599317, 6.3, 50.13, 7.925)
+mesh = ExtResource("4_86k5q")
+
+[node name="Palm6" type="MeshInstance3D" parent="." unique_id=905689624]
+transform = Transform3D(-0.08481906, 0, 0.412421, 0, 0.42105266, 0, -0.412421, 0, -0.08481906, -9.8, 71.73, 5.15)
+mesh = ExtResource("2_2v12x")
+
+[node name="Palm7" type="MeshInstance3D" parent="." unique_id=1362824916]
+transform = Transform3D(-0.24547286, 0, -0.40149274, 0, 0.4705883, 0, 0.40149274, 0, -0.24547286, 3.64, 71.73, 5.15)
+mesh = ExtResource("3_eg53u")
+
+[node name="Palm8" type="MeshInstance3D" parent="." unique_id=1982435942]
+transform = Transform3D(0.36136955, 0, 0.10018508, 0, 0.375, 0, -0.10018508, 0, 0.36136955, -10.22, 93.33, 2.375)
+mesh = ExtResource("4_86k5q")
+
+[node name="Palm9" type="MeshInstance3D" parent="." unique_id=848492546]
+transform = Transform3D(-0.37324804, 0, 0.1948621, 0, 0.42105266, 0, -0.1948621, 0, -0.37324804, 0.98, 93.33, 2.375)
+mesh = ExtResource("2_2v12x")

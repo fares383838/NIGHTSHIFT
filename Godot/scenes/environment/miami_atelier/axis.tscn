@@ -1,0 +1,25 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/axis.res" id="1_nmfhb"]
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/palm0.res" id="2_cqtlr"]
+[ext_resource type="ArrayMesh" path="res://scenes/environment/miami_atelier/palm1.res" id="3_podpy"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_d6mo8"]
+size = Vector3(35, 6.35, 25)
+
+[node name="Axis" type="MeshInstance3D" unique_id=938884427]
+mesh = ExtResource("1_nmfhb")
+
+[node name="Podium" type="StaticBody3D" parent="." unique_id=1006383678]
+
+[node name="Footprint" type="CollisionShape3D" parent="Podium" unique_id=427779694]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.175, 0)
+shape = SubResource("BoxShape3D_d6mo8")
+
+[node name="Palm0" type="MeshInstance3D" parent="." unique_id=854538879]
+transform = Transform3D(0.74561405, 0, 0, 0, 0.74561405, 0, 0, 0, 0.74561405, -15.05, 0.47, 14.84)
+mesh = ExtResource("2_cqtlr")
+
+[node name="Palm1" type="MeshInstance3D" parent="." unique_id=1462671045]
+transform = Transform3D(-0.838044, 0, 0.78321546, 0, 1.147059, 0, -0.78321546, 0, -0.838044, 15.05, 0.47, 14.84)
+mesh = ExtResource("3_podpy")

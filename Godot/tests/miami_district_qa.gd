@@ -44,11 +44,12 @@ func verify_tile(pool: Voyage, index: int) -> void:
 	var ramp: Deck = pool.decks[slot][Deck.Surface.RAMP]
 	check(ramp.visible==city,"stale ramp")
 	var order := pool.tower_order(index) if urban else PackedInt32Array()
-	for lot in pool.TOWERS.size():
-		var tower: MeshInstance3D = pool.tower_slots[slot][order[lot] if urban else lot]
+	for lot in pool.Architecture.LOTS:
+		var tower: MeshInstance3D = pool.tower_slots[slot][lot]
 		check(tower.visible==urban and tower.get_parent()==tile,"stale tower")
 		if not urban:
 			continue
+		check(tower.mesh==pool.architecture.towers[order[lot]],"stale model %d"%index)
 		var slab := ground.get_instance_transform(lot)
 		var bounds := tower.mesh.get_aabb()
 		for x: float in [bounds.position.x,bounds.end.x]:
@@ -96,6 +97,7 @@ func run() -> void:
 	var pool: Voyage=game.world.segment_pool
 	var count := pool.find_children("*","",true,false).size()
 	var last := -1
+	var seen := {}
 	var sectors := {}
 	var sample: Transform3D = pool.tower_slots[0][0].transform
 	for index in 205:
@@ -103,6 +105,15 @@ func run() -> void:
 		var kind := pool.itinerary.chapter(index).x
 		sectors[kind]=true
 		verify_tile(pool,index)
+		var slot := index%pool.tiles.size()
+		for row in [pool.hotel_slots[slot],pool.tower_slots[slot]]:
+			for model: MeshInstance3D in row:
+				if model.visible and "miami_atelier/" in model.mesh.resource_path:
+					seen[model.mesh.resource_path]=true
+		var palms := 0
+		for garden in pool.architecture.gardens[slot]:
+			palms+=garden.multimesh.visible_instance_count
+		check((palms>0)==(kind in [B.CITY,B.COAST,B.PORT]),"stale garden %d"%index)
 		if kind in [B.CITY,B.COAST,B.PORT]:
 			var order := pool.tower_order(index)
 			check(order[0]!=last,"adjacent towers repeated")
@@ -113,6 +124,7 @@ func run() -> void:
 		for tick in (90 if index%3==0 else 4):
 			pool.advance(index*260.)
 	pool.advance(0)
+	check(seen.size()==9,"missing new models")
 	check(sample.is_equal_approx(pool.tower_slots[0][0].transform),"offset drift after return")
 	check(sectors.size()==5 and count==pool.find_children("*","",true,false).size(),"lost sector or growing pool")
 	game.free()
